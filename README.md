@@ -1,16 +1,3 @@
-> Latest26Nov final3: **scoped native boot/developer-loop PASS**, raw suite exit0.
-> Passive mount before first TX, PIDguard, default conformance, exact SDK client
-> readback/output/exit and normal TERM detach/process/path gates all passed.
-> Three attempts used,0 authorized remaining; prior failures preserved.
-> [Exact bindings/evidence](docs/acceptance/boot-loop-20261126/final3/RESULT.md). Not broader production/hardware acceptance.
-> Earlier dated HOLD/STOP statements below are historical.
-
-> 26Nov HOST/offline milestone: isolated exact client output, builtin-echo PID hook,
-> strict PID/normal-TERM process/path gates;93 HOST tests pass. New private disk
-> rebuilt with existing licensed SDK; original IFS/driver/client unchanged.
-> Additional owner-authorized QNX attempt3 **HELD, NOT_RUN** pending parent review.
-> Prior two native failures remain preserved; no full PASS. [Exact proof](docs/acceptance/boot-loop-20261126/HOST_RESULT.md).
-
 # QNX HostShare — edit on the host, read in QNX
 
 A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [Watch the demo](https://youtu.be/O0SA7W6gFyE).
@@ -44,22 +31,20 @@ This prints an **unvalidated template**, not a launch command or native PASS. A 
 | Evidence route | State |
 |---|---|
 | Recorded journey | Bounded source-bound observations; not current live health. |
-| HOST checks | 89 Python tests passed; portable C separate; not native acceptance. |
-| Native / reproduction scope | Final25Nov passive boot/default conformance observed; full suite FAIL (hook PID write/client output gate),2/2 attempts exhausted. [Exact status](STATUS.md). |
+| HOST checks | 97 Python tests passed; portable C separate; not native acceptance. |
+| Native / reproduction scope | Attempt 3 PASS for boot mount, developer loop, conformance and normal detach. [Exact status](STATUS.md). |
 | Repository | PUBLIC; earlier private-state wording is stale. |
 
 **Demo in QEMU; not a safety or latency claim.** Historical default-route receipts retain their original source/ELF pins, not current-source default acceptance. [Licensed reproduction](docs/RUN_NATIVE.md) is separate and not authorized by this HOST path. No SDK, secret, image or binary is distributed.
 
-## New feature A — partial native evidence, final attempt FAILED
+## Native boot and developer loop
 
-Passive boot mount and actual default conformance observed:288 byte cases,
-4 directory scans,5 denied opens,7 checksums; readonly host edit/read works.
-Actual SDK client was copied/read back exactly and exited0, but interleaved IRQ
-logs failed the runner's contiguous-output assertion. The hook also failed its
-early printf/PID write; normal detach was NOT_RUN. **No full feature-A PASS.**
-**2/2 QNX attempts used;0 remaining; native STOP.**
-[Exact final result](docs/acceptance/boot-loop-20261125/final2/RESULT.md).
-Original images/attempt1 evidence preserved; no automatic retry or restart.
+Attempt 3 passed: the read-only share mounted at boot before the first serial
+command, the PID guard worked, default conformance passed, the SDK-built client
+was read back byte-for-byte and ran successfully, and normal TERM detached the
+share. This is scoped to the tested QNX/QEMU setup, not production or hardware
+acceptance. [Attempt 3 evidence](docs/acceptance/boot-loop-20261126/final3/RESULT.md)
+and the [status page](STATUS.md) preserve the earlier outcomes.
 
 ## Why QNX
 
