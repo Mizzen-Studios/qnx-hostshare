@@ -476,3 +476,71 @@ retained. PCI-client/DMA lifetime, native acquisition and bounded reset
 readback, authenticated replacement VERSION/ATTACH, same-FD grant and
 bounded TERM cleanup remain open. Default mount and R1 were not changed;
 recovery and fault injection remain disabled.
+
+### Stable transport owner — a narrower recovery target
+
+The public QNX 8
+[`pci_device_detach()`](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.pci_server/topic/pci_device_detach.html)
+reference says the attaching software calls detach to return resources after
+disabling enabled capabilities. The
+[capability reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.pci_server/topic/pci_device_cfg_cap_disable.html)
+describes MSI/MSI-X capability operations, and
+[`pci_device_read_irq()`](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.pci_server/topic/pci_device_read_irq.html)
+describes enumeration of assigned IRQs. None of those references, or the
+interrupt references above, documents an independently queryable receipt
+that binds a dead client's **specific** route allocation to its retirement.
+This is a finding about the interfaces reviewed, not a claim that no supported
+BSP or vendor-specific evidence could exist.
+
+A different design avoids needing to retire a route **when an RPC worker
+dies**. Separate three lifetimes:
+
+| Component | Exclusive responsibility |
+|---|---|
+| Resource manager | Mount, OCBs, logical offsets and admission; no PCI or DMA authority. |
+| Stable transport owner | Exclusive PCI handle, BAR mappings, IRQ attachment and MSI-X route, physical DMA allocation, queue publication/completion, wire-session authority and orderly teardown. |
+| Disposable RPC worker | Logical work over a private, generation-bound IPC endpoint; only validated requests and copied results, no device handle, interrupt ID authority, physical address or mapping. |
+
+Start the owner with fresh process-local PCI state. Do not fork/exec the worker
+with privileged credentials, PCI-related descriptors, hardware mappings or
+authority to program the ring. Only the owner translates a validated logical
+operation into descriptors, and it must reject old-generation work.
+For a between-RPC replacement, close frontend admission, drain the last
+operation, and have the owner prove no outstanding submission or undelivered
+completion. Park, kill and exactly reap the RPC worker. Keep the original
+device/route and pin continuously owned; do not detach/reacquire or reset
+hardware merely because a logical worker died. Before reopening admission,
+bind a fresh authenticated worker/endpoint/generation and validate the wire
+session policy: either retain proven owner-held 9P state or explicitly
+re-establish VERSION/ATTACH and rewalk/check qid. Require the native
+same-OCB, same-open-FD and next-offset proof, independent suffix bytes,
+and bounded TERM cleanup. TERM still needs a reviewed sequence: drain,
+reset/read back status and queue, independently read bus mastering off,
+detach the owner's attachment through the authorized thread, disable MSI-X
+and detach PCI using supported target APIs, then release DMA only with
+adequate teardown evidence; fence on uncertainty.
+
+`make host-check` runs `tests/test_stable_owner.py`: a real POSIX owner
+process creates anonymous backing and launches worker subprocesses by exec
+with a fresh private socket only. The fixture parks, refuses reads, SIGKILLs
+and exactly reaps the parked worker, still refuses reads, binds a new
+generation, then returns the next offset's exact suffix on the same client
+socket. A separate negative case kills the owner after worker reap and
+observes terminal EOF on that connection. This models custody and admission;
+it has no DMA pin, QNX identity binding, mount/OCB, hardware idle observation,
+9P negotiation, DMA teardown or active-I/O kill. The owner-death case does not
+establish device safety or any behavior with DMA active.
+
+**Decision gate:** The redesign is a plausible basis for a separately scoped
+*between-RPC logical-worker replacement* milestone, not a solution to the
+original F1/R2 requirement to survive loss of the queue/hardware-owning backend
+(including verified active requests). If the original target stays fixed, the
+next gate is supported target-specific evidence for exact old IRQ/route
+retirement plus DMA containment, or an independently survivable lower-level
+transport that takes custody and can prove quiescence. Without that, keep
+hardware-owner loss terminal; do not respawn, reuse DMA, remount transparently
+or inject native faults. If the narrower milestone is approved, first review a
+source-only native ownership split and its isolation, idle, identity, same-FD
+and teardown evidence plan. No native source, run flags, default/R1 behavior
+or receipts changed here. Native restart, fault injection and replay remain
+disabled; no SDK build, guest or lease was used.
