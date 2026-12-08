@@ -414,9 +414,18 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
       return 1;
     }
   }
-  printf("HOSTSHARE MOUNT READY %s READONLY\n", mountpoint);
   int result = 0;
-  while (!mount_stop) {
+  if (split_idle) {
+    split_idle->frontend = getpid();
+    if (!hs_idle_move(split_idle, HS_WARMUP, HS_OPEN))
+      result = 1;
+  }
+  if (!result)
+    printf("HOSTSHARE MOUNT READY %s READONLY\n", mountpoint);
+  while (!mount_stop && !result) {
+    /* A receive timeout counts as a drain observation only if the gate
+     * was already closed before entering dispatch_block. */
+    int draining = split_idle && hs_idle_phase(split_idle) == HS_DRAIN;
     uint64_t timeout = UINT64_C(500000000);
     if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0) {
       result = 1;
@@ -424,6 +433,8 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
     }
     dispatch_context_t *next = dispatch_block(ctp);
     if (!next) {
+      if (errno == ETIMEDOUT && draining)
+        hs_idle_front(split_idle, getpid(), !split.state.fenced, split.state.serial);
       if (errno == EINTR || errno == ETIMEDOUT)
         continue;
       perror("dispatch_block");
@@ -431,8 +442,26 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
       break;
     }
     ctp = next;
+    if (split_idle) {
+      int rcvid = ctp->message_context.rcvid;
+      if (rcvid < 0) {
+        if (draining)
+          hs_idle_front(split_idle, getpid(), !split.state.fenced, split.state.serial);
+        continue;
+      }
+      if (mount_stop || !hs_idle_move(split_idle, HS_OPEN, HS_HANDLER)) {
+        hs_idle_fence(split_idle);
+        if (rcvid > 0)
+          MsgError(rcvid, EIO);
+        continue;
+      }
+    }
     dispatch_handler(ctp);
+    if (split_idle)
+      hs_idle_handler_done(split_idle);
   }
+  if (split_idle)
+    hs_idle_fence(split_idle);
   resmgr_detach(dpp, attach_id, 0);
   dispatch_context_free(ctp);
   dispatch_destroy(dpp);

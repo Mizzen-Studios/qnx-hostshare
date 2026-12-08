@@ -173,6 +173,11 @@ static int split_frontend(const struct hs_options *options, const struct adapter
                (long)getpid(), (long)backend);
         rc = serve_mount(NULL, 1, options->mountpoint);
       }
+      if (split_idle) {
+        hs_idle_fence(split_idle);
+        ConnectDetach(split.coid);
+        return rc;
+      }
       token = 0;
       if (split_send(&token, 1, NULL, 0) == 0) {
         ConnectDetach(split.coid);
@@ -235,6 +240,8 @@ int main(int argc, char **argv) {
     if (a.dma == MAP_FAILED ||
         mem_offset(a.dma, NOFD, SPLIT_DMA_SIZE, &a.physical, &contiguous) < 0 ||
         a.physical < 0 || contiguous < SPLIT_DMA_SIZE)
+      goto done;
+    if (options.idle_barrier && split_idle_prepare())
       goto done;
     if (options.supervised &&
         (split_read_identity(split_find_device(), &pinned) || split_supervise(&a)))

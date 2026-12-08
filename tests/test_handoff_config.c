@@ -12,6 +12,11 @@ int main(int argc,char **argv){
  assert(!hs_options_parse(4,split,&o)&&o.mount&&o.split&&!o.supervised);
  char *supervised[]={"hs","--mount-split-supervised","--mountpoint","/mnt/split"};
  assert(!hs_options_parse(4,supervised,&o)&&o.mount&&o.split&&o.supervised);
+ char *barrier[]={"hs","--mount-split-supervised","--idle-barrier","--idle-barrier"};
+ assert(!hs_options_parse(3,barrier,&o)&&o.idle_barrier);
+ assert(hs_options_parse(4,barrier,&o));
+ char *default_barrier[]={"hs","--mount","--idle-barrier"};
+ assert(hs_options_parse(3,default_barrier,&o));
  char *two_split[]={"hs","--mount-split-supervised","--mount-split"};
  assert(hs_options_parse(3,two_split,&o));
  char *conflict[]={"hs","--mount-split","--mount-drop"};

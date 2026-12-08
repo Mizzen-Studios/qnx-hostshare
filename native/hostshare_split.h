@@ -18,6 +18,13 @@ static int split_backend_present(void) {
 }
 
 static int split_send(const void *request, size_t size, void *reply, size_t capacity) {
+  if (split_idle) {
+    int phase = hs_idle_phase(split_idle);
+    if (phase != HS_WARMUP && phase != HS_HANDLER && phase != HS_DRAIN_HANDLER) {
+      errno = EIO;
+      return -1;
+    }
+  }
   if (!split_backend_present()) {
     errno = ESRCH;
     return -1;
@@ -77,6 +84,22 @@ static int split_backend_loop(struct adapter *a) {
     }
     if (exited < 0 && errno != EINTR)
       return 1;
+    if (split_idle) {
+      int phase = hs_idle_phase(split_idle);
+      if (phase == HS_FRONT_IDLE) {
+        __sync_synchronize();
+        uint16_t available = r16(a->dma + 130), used = r16(a->dma + 4098);
+        __sync_synchronize();
+        hs_idle_worker(split_idle, getpid(), !peer.fenced, peer.generation, peer.serial,
+                       a->avail, available, used, a->used);
+        /* No more receives/submissions, including on bad evidence. */
+        for (;;)
+          pause();
+      }
+      if (phase == HS_FENCED)
+        for (;;)
+          pause();
+    }
     uint64_t timeout = UINT64_C(200000000);
     if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
       return 1;
@@ -92,6 +115,14 @@ static int split_backend_loop(struct adapter *a) {
     if (info.nd != 0 || info.pid != split.frontend) {
       MsgError(id, EPERM);
       continue;
+    }
+    if (split_idle) {
+      int phase = hs_idle_phase(split_idle);
+      if (phase != HS_WARMUP && phase != HS_HANDLER && phase != HS_DRAIN_HANDLER) {
+        hs_idle_fence(split_idle);
+        MsgError(id, EIO);
+        continue;
+      }
     }
     if (info.srcmsglen == 1 && info.msglen == 1 && request[0] == 0) {
       split.shutdown_rcvid = id;

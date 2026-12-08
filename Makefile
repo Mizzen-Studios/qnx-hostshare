@@ -16,6 +16,8 @@ host-check:
 	"$(BUILD_DIR)/test-backend-ipc"
 	$(CC) $(HOST_FLAGS) -Icore core/host_supervisor.c tests/test_host_supervisor.c -o "$(BUILD_DIR)/test-host-supervisor"
 	"$(BUILD_DIR)/test-host-supervisor"
+	$(CC) $(HOST_FLAGS) -D_DEFAULT_SOURCE -Icore tests/test_idle_barrier.c -o "$(BUILD_DIR)/test-idle-barrier"
+	"$(BUILD_DIR)/test-idle-barrier"
 	$(CC) $(HOST_FLAGS) -Icore tests/test_handoff_config.c -o "$(BUILD_DIR)/test-config"
 	"$(BUILD_DIR)/test-config"
 	$(CC) $(HOST_FLAGS) -c native/conformance.c -o "$(BUILD_DIR)/conformance.o"
