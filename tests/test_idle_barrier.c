@@ -1,11 +1,13 @@
 #include "idle_barrier.h"
 #include "exact_child.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 static void init(struct hs_idle *b) {
   atomic_init(&b->phase, HS_WARMUP);
+  atomic_init(&b->endpoint_checked, 0);
   b->worker = 2;
   b->frontend = 3;
   b->generation = 1;
@@ -23,7 +25,27 @@ static void drain(struct hs_idle *b) {
   assert(hs_idle_phase(b) == HS_DRAIN);
 }
 
+static void lifeline(void) {
+  int fd[2], status;
+  assert(pipe(fd) == 0);
+  assert(fcntl(fd[0], F_SETFL, O_NONBLOCK) == 0);
+  assert(hs_lifeline_check(-1) == HS_LIFE_INVALID);
+  assert(hs_lifeline_check(fd[0]) == HS_LIFE_OPEN);
+  assert(write(fd[1], "x", 1) == 1);
+  assert(hs_lifeline_check(fd[0]) == HS_LIFE_INVALID);
+  pid_t child = fork();
+  assert(child >= 0);
+  if (!child) {
+    close(fd[0]);
+    _exit(0);
+  }
+  close(fd[1]);
+  assert(hs_exact_child(child, 0, &status) == 1 && WIFEXITED(status));
+  assert(hs_lifeline_check(fd[0]) == HS_LIFE_CLOSED);
+  close(fd[0]);
+}
 int main(void) {
+  lifeline();
   struct hs_idle b = {0};
   init(&b);
   assert(!hs_idle_request(&b));

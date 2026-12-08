@@ -42,6 +42,13 @@ static int split_dma_matches(const struct adapter *a) {
 /* Single-use control pipe on stdin, inherited from a trusted launcher.
  * No reader grant, worker signal, migration or PCI actions in this checkpoint. */
 static struct hs_idle *split_idle;
+static pid_t split_owner;
+static pid_t split_supervised_front;
+static int split_start[2] = {-1, -1}, split_lifeline[2] = {-1, -1};
+/* Only the frontend holds the write end, for its full process lifetime.
+ * No data is sent. An error, EOF or unexpected data denies further service. */
+struct split_start_frame { pid_t worker; int channel; };
+static int split_frontend(const struct hs_options *, const struct adapter *, pid_t, int);
 static int split_idle_prepare(void) {
   struct stat st;
   int flags = fcntl(STDIN_FILENO, F_GETFL);
@@ -55,6 +62,8 @@ static int split_idle_prepare(void) {
     return -1;
   split_idle = mem;
   atomic_init(&split_idle->phase, HS_WARMUP);
+  atomic_init(&split_idle->endpoint_checked, 0);
+  split_owner = getpid();
   split_idle->generation = 1;
   return 0;
 }
@@ -68,7 +77,8 @@ static int split_idle_now(uint64_t *ms) {
 }
 
 /* Returns 0 without reaping, or the exact wait result if ownership changed. */
-static int split_idle_observe(const struct adapter *a, pid_t worker, int *status) {
+static int split_idle_observe(const struct adapter *a, pid_t worker, pid_t frontend,
+                              int *status) {
   uint64_t start, now;
   int requested = 0, result = 0;
   const char *reason;
@@ -76,7 +86,14 @@ static int split_idle_observe(const struct adapter *a, pid_t worker, int *status
   if (split_idle_now(&start))
     goto fence;
   while (!split_idle_now(&now) && now - start < (requested ? 10000u : 60000u)) {
-    result = hs_exact_child(worker, WNOHANG, status);
+    if (hs_lifeline_check(split_lifeline[0]) != HS_LIFE_OPEN) {
+      reason = "frontend-lost";
+      goto fence;
+    }
+    /* Do not release the worker PID until the frontend no longer needs
+     * numeric PID lookup to establish the initial coid. */
+    if (atomic_load(&split_idle->endpoint_checked))
+      result = hs_exact_child(worker, WNOHANG, status);
     if (result) {
       reason = "worker-lost";
       goto fence;
@@ -104,7 +121,7 @@ static int split_idle_observe(const struct adapter *a, pid_t worker, int *status
       goto fence;
     }
     if (phase == HS_WORKER_PARKED) {
-      if (!requested || split_idle->worker != worker || split_idle->frontend <= 0 ||
+      if (!requested || split_idle->worker != worker || split_idle->frontend != frontend ||
           split_idle->generation != 1 || !split_dma_matches(a)) {
         reason = "identity-or-dma";
         goto fence;
@@ -128,7 +145,8 @@ fence:
 
 /* Called before any BAR/IRQ/channel is created. Returns in the worker only
  * (0), or in the original process on a pre-fork failure (-1). */
-static int split_supervise(const struct adapter *a, const struct split_identity *pinned) {
+static int split_supervise(const struct adapter *a, const struct split_identity *pinned,
+                           const struct hs_options *options) {
   sigset_t hold, previous;
   struct sigaction waitable = {0};
   waitable.sa_handler = SIG_DFL;
@@ -137,9 +155,38 @@ static int split_supervise(const struct adapter *a, const struct split_identity 
       sigaddset(&hold, SIGHUP) || sigaddset(&hold, SIGQUIT) ||
       sigprocmask(SIG_BLOCK, &hold, &previous))
     return -1;
+  if (split_idle) {
+    if (pipe(split_start) || pipe(split_lifeline) ||
+        fcntl(split_lifeline[0], F_SETFL, O_NONBLOCK) < 0)
+      return -1;
+    split_supervised_front = fork();
+    if (split_supervised_front < 0) {
+      close(split_start[0]);
+      close(split_start[1]);
+      return -1;
+    }
+    if (!split_supervised_front) {
+      close(STDIN_FILENO);
+      close(split_start[1]);
+      close(split_lifeline[0]);
+      if (sigprocmask(SIG_SETMASK, &previous, NULL))
+        _exit(1);
+      _exit(split_frontend(options, a, 0, split_start[0]));
+    }
+    close(split_start[0]);
+    split_start[0] = -1;
+    close(split_lifeline[1]);
+  }
   pid_t worker = fork();
-  if (worker < 0)
+  if (worker < 0) {
+    if (split_idle) {
+      hs_idle_fence(split_idle);
+      close(split_start[1]);
+      int front_status;
+      hs_exact_child(split_supervised_front, 0, &front_status);
+    }
     return -1;
+  }
   if (!worker) {
     if (sigprocmask(SIG_SETMASK, &previous, NULL))
       _exit(1);
@@ -149,10 +196,27 @@ static int split_supervise(const struct adapter *a, const struct split_identity 
     }
     return split_dma_matches(a) ? 0 : -1;
   }
-  printf("HOSTSHARE SUPERVISOR_HOLD owner=%ld worker=%ld extent=%d\n",
-         (long)getpid(), (long)worker, SPLIT_DMA_SIZE);
-  int status;
-  int observed = split_idle ? split_idle_observe(a, worker, &status) : 0;
+  printf("HOSTSHARE SUPERVISOR_HOLD owner=%ld worker=%ld frontend=%ld extent=%d\n",
+         (long)getpid(), (long)worker, (long)split_supervised_front, SPLIT_DMA_SIZE);
+  int status, front_result = 0;
+  if (split_idle)
+    close(split_start[1]);
+  int observed = split_idle ?
+      split_idle_observe(a, worker, split_supervised_front, &status) : 0;
+  if (split_idle) {
+    /* Neither numeric PID may be recycled while its sibling might use
+     * it to establish the link. Once connected, the coid is not reopened. */
+    while (!observed) {
+      if (hs_lifeline_check(split_lifeline[0]) == HS_LIFE_CLOSED || atomic_load(&split_idle->endpoint_checked))
+        observed = hs_exact_child(worker, WNOHANG, &status);
+      if (!observed)
+        poll(NULL, 0, 100);
+    }
+    /* Keep the frontend PID reserved even if worker reap ownership is
+     * uncertain: an unproved/live worker might still match that PID. */
+    if (observed != 1)
+      front_result = -1;
+  }
   if (!observed)
     observed = hs_exact_child(worker, 0, &status);
   if (observed == 1)
@@ -162,6 +226,16 @@ static int split_supervise(const struct adapter *a, const struct split_identity 
   else
     printf("HOSTSHARE SUPERVISOR_REAP_UNPROVED worker=%ld errno=%d\n", (long)worker, errno);
   if (split_idle) {
+    if (observed == 1) {
+      struct split_identity actual;
+      pci_cmd_t cmd;
+      /* Read-only diagnostics, deliberately NOT exclusive PCI/reset/IRQ proof. */
+      int device = !split_read_identity(pinned->bdf, &actual) &&
+                   !memcmp(actual.ids, pinned->ids, sizeof pinned->ids);
+      int command = device && pci_device_read_cmd(pinned->bdf, &cmd) == PCI_ERR_OK;
+      printf("HOSTSHARE POST_REAP_SAMPLE extent_matches=%d device_matches=%d bus_master=%d\n",
+             split_dma_matches(a), device, command ? !!(cmd & 4) : -1);
+    }
     /* No supervisor-issued signal or independent evidence providers exist.
      * Do not manufacture any of them from a worker exit, shared fields or logs. */
     struct hs_reap_expected expected = {
@@ -174,6 +248,17 @@ static int split_supervise(const struct adapter *a, const struct split_identity 
                                        0, 0, NULL, NULL);
     printf("HOSTSHARE POST_REAP_FENCED gate=%u pci=unavailable irq=unavailable "
            "fresh_peer=unavailable\n", gate);
+  }
+  while (split_idle && !front_result) {
+    int front_status;
+    front_result = hs_exact_child(split_supervised_front, WNOHANG, &front_status);
+    if (!front_result)
+      poll(NULL, 0, 100);
+    else if (front_result == 1)
+      printf("HOSTSHARE SUPERVISOR_FRONT_REAP frontend=%ld exit=%d signal=%d\n",
+             (long)split_supervised_front,
+             WIFEXITED(front_status) ? WEXITSTATUS(front_status) : -1,
+             WIFSIGNALED(front_status) ? WTERMSIG(front_status) : 0);
   }
   /* No path releases this mapping or creates a replacement. */
   puts("HOSTSHARE SUPERVISOR_FENCED retain DMA until VM stop");

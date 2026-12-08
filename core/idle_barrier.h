@@ -1,19 +1,36 @@
 /* One attempt per private shared mapping. No transition reopens admission. */
 #ifndef HS_IDLE_BARRIER_H
 #define HS_IDLE_BARRIER_H
+#include <errno.h>
 #include <stdint.h>
 #include <stdatomic.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "barrier requires lock-free shared atomics");
 enum hs_idle_phase { HS_WARMUP, HS_OPEN, HS_HANDLER, HS_DRAIN_HANDLER,
                      HS_DRAIN, HS_FRONT_IDLE, HS_WORKER_PARKED, HS_FENCED };
 struct hs_idle {
-  atomic_int phase;
+  atomic_int phase, endpoint_checked;
   pid_t worker, frontend;
   uint64_t generation, serial;
   uint16_t submitted, device_used, consumed;
 };
+/* The caller owns a nonblocking read end. Only EOF, not a read error
+ * or invalid data, proves the private writer cannot still use a PID. */
+enum hs_lifeline { HS_LIFE_INVALID, HS_LIFE_OPEN, HS_LIFE_CLOSED };
+static inline enum hs_lifeline hs_lifeline_check(int fd) {
+  char byte;
+  ssize_t n;
+  do {
+    n = read(fd, &byte, 1);
+  } while (n < 0 && errno == EINTR);
+  if (n == 0)
+    return HS_LIFE_CLOSED;
+  if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+    return HS_LIFE_OPEN;
+  return HS_LIFE_INVALID;
+}
 static inline int hs_idle_phase(const struct hs_idle *b) {
   return atomic_load(&b->phase);
 }

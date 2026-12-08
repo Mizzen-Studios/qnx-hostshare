@@ -140,15 +140,36 @@ static int split_frontend(const struct hs_options *options, const struct adapter
   split.backend = backend;
   char token;
   ssize_t n;
-  do {
-    n = read(ready, &token, 1);
-  } while (n < 0 && errno == EINTR);
+  if (split_idle) {
+    /* One private writer: only the exact worker inherits this pipe end.
+     * The supervisor will not reap it until ConnectAttach has returned. */
+    struct split_start_frame endpoint;
+    struct pollfd startup = {ready, POLLIN, 0};
+    if (poll(&startup, 1, 10000) <= 0 ||
+        read(ready, &endpoint, sizeof endpoint) != sizeof endpoint ||
+        endpoint.worker <= 0 || endpoint.channel < 0 || getppid() != split_owner ||
+        hs_idle_phase(split_idle) != HS_WARMUP) {
+      close(ready);
+      hs_idle_fence(split_idle);
+      return 1;
+    }
+    split.backend = backend = endpoint.worker;
+    split.channel = endpoint.channel;
+    n = 1;
+    token = 'R';
+  } else {
+    do {
+      n = read(ready, &token, 1);
+    } while (n < 0 && errno == EINTR);
+  }
   close(ready);
   if (n == 1 && token == 'S')
     return 1; /* initialization failed, but backend confirmed quiescence */
   int rc = 1;
   if (n == 1 && token == 'R') {
     split.coid = ConnectAttach(0, backend, split.channel, _NTO_SIDE_CHANNEL, 0);
+    if (split_idle)
+      atomic_store(&split_idle->endpoint_checked, 1);
     if (split.coid >= 0) {
       /* No BAR mappings or PCI handle were created before fork. Keep the
        * shared DMA mapping but do not let the frontend write to it. */
@@ -184,6 +205,10 @@ static int split_frontend(const struct hs_options *options, const struct adapter
         return rc;
       }
     }
+  }
+  if (split_idle) {
+    hs_idle_fence(split_idle);
+    return rc; /* supervisor retains DMA */
   }
   puts("HOSTSHARE SPLIT_FENCED quiescence unacknowledged; retain DMA until VM stop");
   for (;;)
@@ -244,20 +269,27 @@ int main(int argc, char **argv) {
     if (options.idle_barrier && split_idle_prepare())
       goto done;
     if (options.supervised &&
-        (split_read_identity(split_find_device(), &pinned) || split_supervise(&a, &pinned)))
+        (split_read_identity(split_find_device(), &pinned) || split_supervise(&a, &pinned, &options)))
       goto done;
-    if ((split.channel = ChannelCreate(0)) < 0 || pipe(ready))
-      goto done;
-    pid_t backend = getpid();
-    split.frontend = fork();
-    if (split.frontend < 0)
-      goto done;
-    if (!split.frontend) {
-      close(ready[1]);
-      _exit(split_frontend(&options, &a, backend, ready[0]));
+    if (split_idle) {
+      ready[1] = split_start[1];
+      split.frontend = split_supervised_front;
+      if ((split.channel = ChannelCreate(0)) < 0)
+        goto done;
+    } else {
+      if ((split.channel = ChannelCreate(0)) < 0 || pipe(ready))
+        goto done;
+      pid_t backend = getpid();
+      split.frontend = fork();
+      if (split.frontend < 0)
+        goto done;
+      if (!split.frontend) {
+        close(ready[1]);
+        _exit(split_frontend(&options, &a, backend, ready[0]));
+      }
+      close(ready[0]);
+      ready[0] = -1;
     }
-    close(ready[0]);
-    ready[0] = -1;
     signal(SIGPIPE, SIG_IGN);
     a.split_backend = 1;
   }
@@ -444,7 +476,10 @@ int main(int argc, char **argv) {
   printf("HOSTSHARE F1 READY tag=%s features=%llx irq=%d dma=%llx\n", options.tag,
          (unsigned long long)selected, irq, (unsigned long long)a.physical);
   if (options.split) {
-    if (write(ready[1], "R", 1) == 1) {
+    struct split_start_frame endpoint = {getpid(), split.channel};
+    ssize_t sent = split_idle ? write(ready[1], &endpoint, sizeof endpoint)
+                              : write(ready[1], "R", 1);
+    if (sent == (ssize_t)(split_idle ? sizeof endpoint : 1)) {
       close(ready[1]);
       ready[1] = -1;
       rc = split_backend_loop(&a);
@@ -561,7 +596,7 @@ done:
     close(ready[0]);
   int frontend_releasable = 0;
   if (ready[1] >= 0) {
-    if (split.frontend > 0 && write(ready[1], "S", 1) == 1)
+    if (!split_idle && split.frontend > 0 && write(ready[1], "S", 1) == 1)
       frontend_releasable = 1;
     close(ready[1]);
   }
@@ -573,7 +608,7 @@ done:
   }
   if (split.channel >= 0)
     ChannelDestroy(split.channel);
-  if (split.frontend > 0 && frontend_releasable) {
+  if (!split_idle && split.frontend > 0 && frontend_releasable) {
     int status;
     pid_t reaped;
     do {

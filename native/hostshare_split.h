@@ -11,10 +11,10 @@ struct split_link {
 };
 static struct split_link split = {.channel = -1, .coid = -1, .shutdown_rcvid = -1};
 
-/* The R1 topology has the backend as parent. Parent change is sufficient
- * to stop use of this endpoint but cannot authorize restart or DMA release. */
+/* R1 checks its backend parent; the barrier frontend checks its custody
+ * parent. The barrier also fences its fixed coid on worker loss. */
 static int split_backend_present(void) {
-  return split.backend > 0 && getppid() == split.backend;
+  return split.backend > 0 && getppid() == (split_idle ? split_owner : split.backend);
 }
 
 static int split_send(const void *request, size_t size, void *reply, size_t capacity) {
@@ -76,15 +76,19 @@ static int split_backend_loop(struct adapter *a) {
   struct hs_backend_peer peer = {1, 0, 0};
   uint8_t request[HS_IPC_MAX], reply[HS_IPC_MAX];
   for (;;) {
-    int status;
-    pid_t exited = waitpid(split.frontend, &status, WNOHANG);
-    if (exited == split.frontend) {
-      split.frontend = 0;
-      return 1; /* frontend did not request a normal detach */
+    if (!split_idle) {
+      int status;
+      pid_t exited = waitpid(split.frontend, &status, WNOHANG);
+      if (exited == split.frontend) {
+        split.frontend = 0;
+        return 1; /* frontend did not request a normal detach */
+      }
+      if (exited < 0 && errno != EINTR)
+        return 1;
     }
-    if (exited < 0 && errno != EINTR)
-      return 1;
     if (split_idle) {
+      if (hs_lifeline_check(split_lifeline[0]) != HS_LIFE_OPEN)
+        return 1;
       int phase = hs_idle_phase(split_idle);
       if (phase == HS_FRONT_IDLE) {
         __sync_synchronize();
@@ -93,12 +97,15 @@ static int split_backend_loop(struct adapter *a) {
         hs_idle_worker(split_idle, getpid(), !peer.fenced, peer.generation, peer.serial,
                        a->avail, available, used, a->used);
         /* No more receives/submissions, including on bad evidence. */
-        for (;;)
-          pause();
       }
-      if (phase == HS_FENCED)
-        for (;;)
-          pause();
+      if (phase == HS_FRONT_IDLE || phase == HS_FENCED || phase == HS_WORKER_PARKED) {
+        /* TERM of the frontend closes its lifeline only after mount exit.
+         * The still-owning worker can run its existing cleanup; neither
+         * its cleanup nor its exit authorizes the supervisor to release DMA. */
+        while (hs_lifeline_check(split_lifeline[0]) == HS_LIFE_OPEN)
+          poll(NULL, 0, 100);
+        return 1;
+      }
     }
     uint64_t timeout = UINT64_C(200000000);
     if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
@@ -112,7 +119,8 @@ static int split_backend_loop(struct adapter *a) {
     }
     if (!id)
       continue;
-    if (info.nd != 0 || info.pid != split.frontend) {
+    if (info.nd != 0 || info.pid != split.frontend ||
+        (split_idle && hs_lifeline_check(split_lifeline[0]) != HS_LIFE_OPEN)) {
       MsgError(id, EPERM);
       continue;
     }
@@ -124,7 +132,7 @@ static int split_backend_loop(struct adapter *a) {
         continue;
       }
     }
-    if (info.srcmsglen == 1 && info.msglen == 1 && request[0] == 0) {
+    if (!split_idle && info.srcmsglen == 1 && info.msglen == 1 && request[0] == 0) {
       split.shutdown_rcvid = id;
       return peer.fenced ? 1 : 0;
     }
