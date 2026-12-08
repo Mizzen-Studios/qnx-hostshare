@@ -86,12 +86,27 @@ int hs_ipc_decode_reply(const uint8_t *p, size_t n, uint64_t generation,
                      HS_IPC_MSIZE, tag, kind, f);
 }
 
+int hs_backend_accept(struct hs_backend_peer *peer, const uint8_t *request, size_t n,
+                      struct hs_frame *f, uint8_t *reply) {
+  if (!peer || peer->fenced)
+    return -1;
+  if (peer->serial == UINT64_MAX ||
+      hs_ipc_decode_request(request, n, peer->generation, peer->serial + 1, f, reply)) {
+    peer->fenced = 1;
+    return -1;
+  }
+  ++peer->serial;
+  return 0;
+}
+
 static int reopen(struct hs_frontend *front, struct hs_read_handle *h) {
   uint32_t fid;
   uint64_t qid;
   int e = front->ops->reopen(front->context, h->path, &fid, &qid);
-  if (e)
+  if (e) {
+    front->fenced = 1;
     return e;
+  }
   if (qid != h->qid_path || fid == HS_NOFID) {
     /* No close hook in this controller. Fence rather than leak repeated fids. */
     front->fenced = 1;

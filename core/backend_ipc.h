@@ -20,6 +20,15 @@ int hs_ipc_reply(uint8_t *, size_t *, uint64_t, uint64_t, uint8_t, uint16_t,
 int hs_ipc_decode_reply(const uint8_t *, size_t, uint64_t, uint64_t, uint8_t,
                         uint16_t, struct hs_frame *);
 
+/* Backend receive-side state. Reserve a serial before touching the device.
+ * The caller must stop servicing requests after any uncertain queue result. */
+struct hs_backend_peer {
+  uint64_t generation, serial;
+  int fenced;
+};
+int hs_backend_accept(struct hs_backend_peer *, const uint8_t *, size_t,
+                      struct hs_frame *, uint8_t *);
+
 /* The owner serializes calls and preserves DMA until its platform proves safe
  * release. Neither a transport failure nor a worker's reply is reset proof. */
 enum hs_ipc_result { HS_IPC_OK, HS_IPC_DEAD, HS_IPC_UNCERTAIN };
@@ -28,7 +37,7 @@ struct hs_backend_ops {
   /* Success asserts death reaped, DMA lifetime and reset proven, replacement
    * initialized, and VERSION/ATTACH complete for the new generation. */
   int (*restart)(void *, uint64_t, uint64_t);
-  /* Rewalk/lopen; reject a changed object (return its qid.path for comparison). */
+  /* Rewalk/lopen; return qid.path for comparison. Failure fences the frontend. */
   int (*reopen)(void *, const char *, uint32_t *, uint64_t *);
 };
 struct hs_frontend {

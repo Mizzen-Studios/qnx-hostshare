@@ -22,7 +22,7 @@ static uint64_t le(const uint8_t *p, unsigned n) {
 
 static void worker(int fd, uint64_t generation) {
   uint8_t request[HS_IPC_MAX], reply[HS_IPC_MAX], body[HS_IPC_DATA + 4];
-  uint64_t serial = 0;
+  struct hs_backend_peer peer = {generation, 0, 0};
   for (;;) {
     struct hs_frame f;
     uint8_t kind;
@@ -31,7 +31,7 @@ static void worker(int fd, uint64_t generation) {
     if (n == 0)
       _exit(0);
     assert(n > 0);
-    assert(!hs_ipc_decode_request(request, (size_t)n, generation, ++serial, &f, &kind));
+    assert(!hs_backend_accept(&peer, request, (size_t)n, &f, &kind));
     assert(f.kind == 116 && le(f.body, 4) == generation + 1);
     uint64_t offset = le(f.body + 4, 8);
     size_t count = (size_t)le(f.body + 12, 4);
@@ -45,7 +45,7 @@ static void worker(int fd, uint64_t generation) {
     for (unsigned i = 0; i < 4; ++i)
       body[i] = (uint8_t)(count >> (8 * i));
     memcpy(body + 4, corpus + offset, count);
-    assert(!hs_ipc_reply(reply, &r, generation, serial, kind, f.tag, body, count + 4));
+    assert(!hs_ipc_reply(reply, &r, generation, peer.serial, kind, f.tag, body, count + 4));
     assert(send(fd, reply, r, 0) == (ssize_t)r);
   }
 }
@@ -142,6 +142,12 @@ int main(void) {
     assert(hs_ipc_decode_request(req, i, 1, 1, &f, &kind));
   assert(hs_ipc_decode_request(req, n + 1, 1, 1, &f, &kind));
   assert(hs_ipc_decode_request(req, n, 1, 2, &f, &kind));
+  struct hs_backend_peer peer = {1, 0, 0};
+  assert(!hs_backend_accept(&peer, req, n, &f, &kind));
+  assert(hs_backend_accept(&peer, req, n, &f, &kind)); /* same request twice */
+  assert(peer.fenced && peer.serial == 1);
+  assert(!hs_ipc_request(req, &n, 1, 2, 116, 2, body, sizeof body));
+  assert(hs_backend_accept(&peer, req, n, &f, &kind)); /* cannot un-fence */
   assert(hs_ipc_request(req, &n, 1, 1, 12, 1, body, 8));
   assert(hs_ipc_request(req, &n, 1, 1, 118, 1, body, sizeof body));
   body[13] = 16;
