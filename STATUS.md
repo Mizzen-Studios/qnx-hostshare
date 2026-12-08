@@ -6,7 +6,7 @@
 | December source | Host-checked only. QNX build and runtime not rerun. |
 | F1 backend recovery | [Host IPC, replay tests and native gates](docs/RECOVERY_DESIGN.md); opt-in native split source unbuilt; no native recovery claim. |
 | R2 | between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive; host-tested components only. |
-| F2 notifications / F3 throughput | Not implemented or verified in this checkpoint. |
+| F2 notifications / F3 throughput | F2 host metadata state machine only; QNX notify adapter and F3 not implemented. |
 
 > Latest26Nov final3: **scoped native boot/developer-loop PASS**, raw suite exit0.
 > Passive mount before first TX, PIDguard, default conformance, exact SDK client

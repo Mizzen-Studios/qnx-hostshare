@@ -16,6 +16,8 @@ host-check:
 	"$(BUILD_DIR)/test-backend-ipc"
 	$(CC) $(HOST_FLAGS) -Icore core/protocol.c core/backend_ipc.c core/rpc_worker.c tests/test_rpc_worker.c -o "$(BUILD_DIR)/test-rpc-worker"
 	"$(BUILD_DIR)/test-rpc-worker"
+	$(CC) $(HOST_FLAGS) -Icore tests/test_change_watch.c -o "$(BUILD_DIR)/test-change-watch"
+	"$(BUILD_DIR)/test-change-watch"
 	$(CC) $(HOST_FLAGS) -Icore core/host_supervisor.c tests/test_host_supervisor.c -o "$(BUILD_DIR)/test-host-supervisor"
 	"$(BUILD_DIR)/test-host-supervisor"
 	$(CC) $(HOST_FLAGS) -D_DEFAULT_SOURCE -Icore tests/test_idle_barrier.c -o "$(BUILD_DIR)/test-idle-barrier"
