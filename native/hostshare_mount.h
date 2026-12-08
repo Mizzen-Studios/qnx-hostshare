@@ -15,6 +15,7 @@ static void put64(uint8_t *p, uint64_t n) {
 struct mount_attr {
   iofunc_attr_t base;
   uint32_t fid;
+  struct hs_read_handle replay;
 };
 static struct adapter *mount_adapter;
 /* Diagnostic scheduling window, disabled normally; no DMA submitted during pause. */
@@ -26,7 +27,8 @@ static int rpc(uint8_t type, const void *body, size_t n, uint8_t reply, struct h
   uint16_t tag = next_tag++;
   if (next_tag == HS_NOTAG)
     next_tag = 1;
-  return exchange(mount_adapter, type, tag, body, n, reply, f);
+  return mount_adapter ? exchange(mount_adapter, type, tag, body, n, reply, f)
+                       : split_rpc(type, tag, body, n, reply, f);
 }
 static void clunk(uint32_t fid) {
   uint8_t b[4];
@@ -91,6 +93,27 @@ static int walk_path(const char *path, uint32_t *result) {
   *result = parent;
   return EOK;
 }
+/* Called only after a generation transition authorized by the controller.
+ * This checkpoint deliberately provides no native restart callback. */
+static int split_reopen(void *context, const char *path, uint32_t *fid, uint64_t *qid) {
+  (void)context;
+  int e = walk_path(path, fid);
+  if (e)
+    return e;
+  uint8_t body[8] = {0};
+  struct hs_frame f;
+  le32(body, *fid);
+  e = rpc(12, body, sizeof body, 13, &f);
+  if (e) {
+    clunk(*fid);
+    return e;
+  }
+  *qid = get64(f.body + 5);
+  return 0;
+}
+
+static const struct hs_backend_ops split_ops = {split_call, NULL, split_reopen};
+
 static int getattr_fid(uint32_t fid, struct hs_frame *frame) {
   uint8_t b[12] = {0};
   le32(b, fid);
@@ -121,6 +144,8 @@ static void refresh_metadata(iofunc_attr_t *attr, const uint8_t *body) {
 static int mount_stat(resmgr_context_t *ctp, io_stat_t *msg, iofunc_ocb_t *ocb) {
   struct mount_attr *a = (struct mount_attr *)ocb->attr;
   struct hs_frame f;
+  if (!mount_adapter && a->replay.generation != split.state.generation)
+    return ESTALE;
   int e = getattr_fid(a->fid, &f);
   if (e)
     return e;
@@ -135,6 +160,8 @@ static int mount_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *ha
   int e;
   if ((msg->connect.ioflag & _IO_FLAG_WR) || (msg->connect.ioflag & (O_CREAT | O_TRUNC | O_APPEND)))
     return EROFS;
+  if (!mount_adapter && strlen(msg->connect.path) >= HS_IPC_PATH)
+    return ENAMETOOLONG;
   uint32_t fid;
   if ((e = walk_path(msg->connect.path, &fid)))
     return e;
@@ -155,12 +182,20 @@ static int mount_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *ha
   iofunc_attr_init(&a->base, (mode & S_IFMT) | (S_ISDIR(mode) ? 0555 : 0444), NULL, NULL);
   refresh_metadata(&a->base, f.body);
   a->fid = fid;
+  if (!mount_adapter) {
+    a->replay.generation = split.state.generation;
+    strcpy(a->replay.path, msg->connect.path);
+  }
   memset(b, 0, 8);
   le32(b, fid);
   if ((e = rpc(12, b, 8, 13, &f))) {
     free(a);
     clunk(fid);
     return e;
+  }
+  if (!mount_adapter) {
+    a->replay.fid = fid;
+    a->replay.qid_path = get64(f.body + 5);
   }
   e = iofunc_open(ctp, msg, &a->base, NULL, NULL);
   if (e == EOK)
@@ -193,6 +228,21 @@ static int mount_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) 
            (long long)ctp->rcvid, limit, (long long)ocb->offset);
     sleep(30);
   }
+  if (!mount_adapter && S_ISREG(a->base.mode)) {
+    if (ocb->offset < 0 || ocb->offset > INT64_MAX - (int64_t)limit)
+      return EOVERFLOW;
+    a->replay.offset = (uint64_t)ocb->offset;
+    size_t n;
+    e = hs_backend_read(&split.state, &a->replay, mount_reply, limit, &n);
+    if (e)
+      return e;
+    a->fid = a->replay.fid;
+    ocb->offset = (off_t)a->replay.offset;
+    _IO_SET_READ_NBYTES(ctp, n);
+    return _RESMGR_PTR(ctp, mount_reply, n);
+  }
+  if (!mount_adapter && a->replay.generation != split.state.generation)
+    return ESTALE; /* directory cookies are not replayable */
   le32(b, a->fid);
   put64(b + 4, ocb->offset);
   le32(b + 12, S_ISDIR(a->base.mode) ? 4000 : limit);
@@ -235,7 +285,8 @@ static int mount_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) 
 }
 static int mount_close(resmgr_context_t *ctp, void *reserved, iofunc_ocb_t *ocb) {
   struct mount_attr *a = (struct mount_attr *)ocb->attr;
-  clunk(a->fid);
+  if (mount_adapter || a->replay.generation == split.state.generation)
+    clunk(a->fid);
   int e = iofunc_close_ocb_default(ctp, reserved, ocb);
   free(a);
   return e;
@@ -246,13 +297,13 @@ static int mount_write(resmgr_context_t *ctp, io_write_t *msg, iofunc_ocb_t *ocb
   (void)ocb;
   return EROFS;
 }
-static int mount_drop_privileges(void) {
+static int mount_drop_privileges(int keep_interrupt) {
   if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_NONE) < 0) {
     perror("drop IO level");
     return 1;
   }
   unsigned deny = PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK;
-  if (procmgr_ability(0, PROCMGR_ADN_NONROOT | PROCMGR_AOP_ALLOW | PROCMGR_AID_INTERRUPT,
+  if (procmgr_ability(0, (keep_interrupt ? PROCMGR_ADN_NONROOT | PROCMGR_AOP_ALLOW : deny) | PROCMGR_AID_INTERRUPT,
                       deny | PROCMGR_AID_IO, deny | PROCMGR_AID_MEM_PHYS, deny | PROCMGR_AID_PATHSPACE,
                       PROCMGR_AID_EOL) < 0) {
     perror("drop abilities");
@@ -274,7 +325,10 @@ static int mount_drop_privileges(void) {
   printf(
       "HOSTSHARE PRIVILEGE uid=%u euid=%u gid=%u IO_REACQUIRE_RC=%d errno=%d ROOT_REACQUIRE_RC=%d errno=%d\n",
       (unsigned)getuid(), (unsigned)geteuid(), (unsigned)getgid(), io, io_errno, root, root_errno);
-  puts(
+  if (!keep_interrupt)
+    puts("HOSTSHARE SPLIT_FRONTEND ABILITIES IO,MEM_PHYS,PATHSPACE,INTERRUPT denied");
+  else
+    puts(
       "HOSTSHARE ABILITIES deny-lock IO,MEM_PHYS,PATHSPACE root+nonroot; INTERRUPT explicitly retained nonroot for existing IRQ; other abilities NOT exhaustively audited");
   return getuid() == 65534 && geteuid() == 65534 && io < 0 && root < 0 ? 0 : 1;
 }
@@ -340,29 +394,41 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
     return 1;
   }
   dispatch_context_t *ctp = dispatch_context_alloc(dpp);
-  if (!ctp)
+  if (!ctp) {
+    resmgr_detach(dpp, attach_id, 0);
+    dispatch_destroy(dpp);
     return 1;
+  }
   struct sigaction sa = {0};
   sa.sa_handler = mount_signal;
   sigemptyset(&sa.sa_mask);
   sigaction(SIGTERM, &sa, NULL);
   sigaction(SIGINT, &sa, NULL);
   if (drop) {
-    a->privileges_reduced = 1;
-    if (mount_drop_privileges())
+    if (a)
+      a->privileges_reduced = 1;
+    if (mount_drop_privileges(a != NULL)) {
+      resmgr_detach(dpp, attach_id, 0);
+      dispatch_context_free(ctp);
+      dispatch_destroy(dpp);
       return 1;
+    }
   }
   printf("HOSTSHARE MOUNT READY %s READONLY\n", mountpoint);
+  int result = 0;
   while (!mount_stop) {
     uint64_t timeout = UINT64_C(500000000);
-    if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
-      return 1;
+    if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0) {
+      result = 1;
+      break;
+    }
     dispatch_context_t *next = dispatch_block(ctp);
     if (!next) {
       if (errno == EINTR || errno == ETIMEDOUT)
         continue;
       perror("dispatch_block");
-      return 1;
+      result = 1;
+      break;
     }
     ctp = next;
     dispatch_handler(ctp);
@@ -370,6 +436,7 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
   resmgr_detach(dpp, attach_id, 0);
   dispatch_context_free(ctp);
   dispatch_destroy(dpp);
-  puts("HOSTSHARE MOUNT TERM_DETACHED");
-  return 0;
+  if (!result)
+    puts("HOSTSHARE MOUNT TERM_DETACHED");
+  return result;
 }

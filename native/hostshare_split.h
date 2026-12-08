@@ -1,0 +1,101 @@
+/* Experimental QNX-only split mount. No automatic respawn or DMA replay. */
+#include <sys/wait.h>
+#include "backend_ipc.h"
+
+struct split_link {
+  int channel, coid, shutdown_rcvid;
+  pid_t frontend;
+  struct hs_frontend state;
+  uint8_t reply[HS_IPC_MAX];
+};
+static struct split_link split = {.channel = -1, .coid = -1, .shutdown_rcvid = -1};
+
+static int split_send(const void *request, size_t size, void *reply, size_t capacity) {
+  uint64_t timeout = UINT64_C(5000000000);
+  if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout, NULL) < 0)
+    return -1;
+  return MsgSend(split.coid, request, size, reply, capacity);
+}
+
+static enum hs_ipc_result split_call(void *ctx, const uint8_t *request, size_t size,
+                                    uint8_t *reply, size_t *capacity) {
+  (void)ctx;
+  int n = split_send(request, size, reply, *capacity);
+  if (n <= 0 || (size_t)n > *capacity)
+    return HS_IPC_UNCERTAIN; /* MsgSend errno is not proof of process death or reset. */
+  *capacity = (size_t)n;
+  return HS_IPC_OK;
+}
+
+static int split_rpc(uint8_t kind, uint16_t tag, const void *body, size_t size,
+                     uint8_t reply_kind, struct hs_frame *frame) {
+  struct hs_frontend *front = &split.state;
+  uint8_t request[HS_IPC_MAX];
+  size_t n, r = sizeof split.reply;
+  if (front->fenced || front->serial == UINT64_MAX)
+    return EIO;
+  uint64_t serial = front->serial + 1;
+  if (hs_ipc_request(request, &n, front->generation, serial, kind, tag, body, size))
+    return EINVAL;
+  front->serial = serial;
+  if (split_call(NULL, request, n, split.reply, &r) != HS_IPC_OK ||
+      hs_ipc_decode_reply(split.reply, r, front->generation, serial, reply_kind, tag, frame)) {
+    front->fenced = 1;
+    return EIO;
+  }
+  return frame->kind == 7 ? hs_9p_errno(get32(frame->body)) : 0;
+}
+
+static int split_backend_loop(struct adapter *a) {
+  struct hs_backend_peer peer = {1, 0, 0};
+  uint8_t request[HS_IPC_MAX], reply[HS_IPC_MAX];
+  for (;;) {
+    int status;
+    pid_t exited = waitpid(split.frontend, &status, WNOHANG);
+    if (exited == split.frontend) {
+      split.frontend = 0;
+      return 1; /* frontend did not request a normal detach */
+    }
+    if (exited < 0 && errno != EINTR)
+      return 1;
+    uint64_t timeout = UINT64_C(200000000);
+    if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
+      return 1;
+    struct _msg_info info = {0};
+    rcvid_t id = MsgReceive(split.channel, request, sizeof request, &info);
+    if (id < 0) {
+      if (errno == ETIMEDOUT || errno == EINTR)
+        continue;
+      return 1;
+    }
+    if (!id)
+      continue;
+    if (info.nd != 0 || info.pid != split.frontend) {
+      MsgError(id, EPERM);
+      continue;
+    }
+    if (info.srcmsglen == 1 && info.msglen == 1 && request[0] == 0) {
+      split.shutdown_rcvid = id;
+      return peer.fenced ? 1 : 0;
+    }
+    struct hs_frame f, result;
+    uint8_t reply_kind;
+    size_t n;
+    if (info.msglen != info.srcmsglen ||
+        hs_backend_accept(&peer, request, (size_t)info.msglen, &f, &reply_kind)) {
+      MsgError(id, EIO);
+      continue;
+    }
+    a->ipc_serial = peer.serial;
+    int e = exchange(a, f.kind, f.tag, f.body, f.body_length, reply_kind, &result);
+    if ((e && !a->remote_error) ||
+        hs_ipc_reply(reply, &n, peer.generation, peer.serial, result.kind, result.tag,
+                     result.body, result.body_length)) {
+      peer.fenced = 1;
+      MsgError(id, EIO);
+      continue;
+    }
+    if (MsgReply(id, (int)n, reply, n) < 0)
+      peer.fenced = 1;
+  }
+}

@@ -51,3 +51,36 @@ teardown and process reaping checks. An unavailable proof must keep the
 queue fenced: do not clear, reuse, or release DMA on the strength of an
 IPC error or a worker announcement. If safe ownership cannot be established,
 do not run the mid-RPC kill gate.
+
+## Native split candidate and R1 admission gate
+
+`--mount-split` is opt-in; the default mount is unchanged. The privileged
+backend and forked frontend both hold the shared physical allocation. Only
+the backend maps PCI BARs and manages the queue/IRQ. The frontend checks
+physical address/extent before dropping privileges, makes its mapping read
+only, and stores path/fid/generation/qid on each open. IPC uses an unnamed
+channel with a local sender PID check. The backend logs RPC_INFLIGHT before
+publishing the available index. Normal detach acknowledges the frontend
+only after reset readback, bus-master disable, and IRQ detach. Without
+acknowledgment the frontend parks to retain its mapping. This does not
+protect against simultaneous loss of both owners.
+
+The candidate wires VERSION/ATTACH and regular-file reopen, but deliberately
+does **not** classify MsgSend failure as confirmed worker death or register a
+restart callback. Generation remains 1. No native source was built or run at
+this checkpoint. Respawn requires a surviving privileged supervisor that
+keeps DMA pinned, reaps the old backend, verifies exclusive PCI reacquisition
+and reset before reuse, and publishes a new connection/generation only after
+VERSION/ATTACH. Do not promote this candidate as a recovery demo.
+
+R1 requires explicit coordinator admission. Pin source, SDK provenance, ELF,
+guest/IFS, and read-only corpus hashes. Use the existing licensed SDK and
+one serialized lease (total cap 2 GiB, guest at most 1 GiB). Build with
+`make qnx`. In the disposable guest, start only the split mount and record
+both PIDs, frontend identity/ability checks, mapping equality, VERSION/ATTACH
+and baseline conformance plus independent 1 MiB checksums. Send normal TERM
+to the **frontend**; independently check mount disappearance, reset status,
+queue disabled, bus master disabled and both PIDs gone. No kill campaign in
+this candidate's R1. Stop at the first failed or missing gate; record a
+sanitized receipt even on failure, and stop/reap the guest before releasing
+the lease. No attempt budget is implied by this plan.

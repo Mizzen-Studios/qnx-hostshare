@@ -26,5 +26,5 @@ host-check:
 qnx:
 	mkdir -p "$(BUILD_DIR)"
 	$(QCC) -Vgcc_ntox86_64 -std=gnu11 -O0 -g0 -Wall -Wextra -Werror \
-	  -Wno-misleading-indentation -Icore $(NATIVE) $(CORE) \
+	  -Wno-misleading-indentation -Icore $(NATIVE) $(CORE) core/backend_ipc.c \
 	  -o "$(BUILD_DIR)/qnx_hostshare" -lpci

@@ -19,7 +19,8 @@ struct adapter {
   uint8_t *dma;
   off_t physical;
   int channel, connection, interrupt, irq;
-  int msix, privileges_reduced;
+  int msix, privileges_reduced, split_backend, remote_error;
+  uint64_t ipc_serial;
   uint16_t avail, used;
   volatile uint16_t *doorbell;
 };
@@ -41,6 +42,7 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
   size_t n;
   struct hs_desc *d = (struct hs_desc *)a->dma;
   struct _pulse pulse;
+  a->remote_error = 0;
   if (hs_9p_encode(tx, 4096, 4096, type, tag, body, len, &n))
     return EIO;
   memset(rx, 0, 4096);
@@ -48,6 +50,9 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
   d[1] = (struct hs_desc){(uint64_t)a->physical + 12288, 4096, 2, 0};
   w16(a->dma + 128 + 4 + 2 * (a->avail % 8), 0);
   __sync_synchronize();
+  if (a->split_backend)
+    printf("HOSTSHARE RPC_INFLIGHT pid=%ld generation=1 serial=%llu type=%u tag=%u\n",
+           (long)getpid(), (unsigned long long)a->ipc_serial, type, tag);
   a->avail++;
   w16(a->dma + 130, a->avail);
   __sync_synchronize();
@@ -101,13 +106,66 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
   if (id != 0 || count < 7 || count > 4096 || hs_9p_decode(rx, count, 4096, tag, reply, frame))
     return EIO;
   if (frame->kind == 7) {
+    a->remote_error = 1;
     fprintf(stderr, "9P remote errno=%u\n", get32(frame->body));
     return hs_9p_errno(get32(frame->body));
   }
   printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n", type, frame->kind, count);
   return 0;
 }
+#include "hostshare_split.h"
 #include "hostshare_mount.h"
+
+static int split_frontend(const struct hs_options *options, const struct adapter *a,
+                          pid_t backend, int ready) {
+  char token;
+  ssize_t n;
+  do {
+    n = read(ready, &token, 1);
+  } while (n < 0 && errno == EINTR);
+  close(ready);
+  if (n == 1 && token == 'S')
+    return 1; /* initialization failed, but backend confirmed quiescence */
+  int rc = 1;
+  if (n == 1 && token == 'R') {
+    split.coid = ConnectAttach(0, backend, split.channel, _NTO_SIDE_CHANNEL, 0);
+    if (split.coid >= 0) {
+      /* No BAR mappings or PCI handle were created before fork. Keep the
+       * shared DMA mapping but do not let the frontend write to it. */
+      uint8_t version[14] = {0}, attach[20] = {0};
+      struct hs_frame f;
+      split.state.generation = 1;
+      split.state.ops = &split_ops;
+      le32(version, HS_IPC_MSIZE);
+      version[4] = 8;
+      memcpy(version + 6, "9P2000.L", 8);
+      le32(attach, 1);
+      le32(attach + 4, HS_NOFID);
+      attach[8] = 4;
+      memcpy(attach + 10, "root", 4);
+      off_t physical;
+      size_t contiguous;
+      if (!mem_offset(a->dma, NOFD, 16384, &physical, &contiguous) &&
+          physical == a->physical && contiguous >= 16384 &&
+          !mprotect(a->dma, 16384, PROT_READ) &&
+          !split_rpc(100, HS_NOTAG, version, sizeof version, 101, &f) &&
+          get32(f.body) == HS_IPC_MSIZE &&
+          !split_rpc(104, 1, attach, sizeof attach, 105, &f)) {
+        printf("HOSTSHARE SPLIT_FRONTEND pid=%ld backend=%ld generation=1\n",
+               (long)getpid(), (long)backend);
+        rc = serve_mount(NULL, 1, options->mountpoint);
+      }
+      token = 0;
+      if (split_send(&token, 1, NULL, 0) == 0) {
+        ConnectDetach(split.coid);
+        return rc;
+      }
+    }
+  }
+  puts("HOSTSHARE SPLIT_FENCED quiescence unacknowledged; retain DMA until VM stop");
+  for (;;)
+    pause();
+}
 
 int mount_conformance(const char *path);
 int mount_checksum(const char *path);
@@ -150,12 +208,35 @@ int main(int argc, char **argv) {
   uint64_t selected;
   uint16_t taglen;
   const uint8_t *tag;
+  pci_bdf_t bdf = PCI_BDF_NONE;
+  int ready[2] = {-1, -1};
+  if (options.split) {
+    a.dma = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_NOCACHE,
+                 MAP_SHARED | MAP_ANON | MAP_PHYS, NOFD, 0);
+    if (a.dma == MAP_FAILED ||
+        mem_offset(a.dma, NOFD, 16384, &a.physical, &contiguous) < 0 ||
+        a.physical < 0 || contiguous < 16384 ||
+        (split.channel = ChannelCreate(0)) < 0 || pipe(ready))
+      goto done;
+    pid_t backend = getpid();
+    split.frontend = fork();
+    if (split.frontend < 0)
+      goto done;
+    if (!split.frontend) {
+      close(ready[1]);
+      _exit(split_frontend(&options, &a, backend, ready[0]));
+    }
+    close(ready[0]);
+    ready[0] = -1;
+    signal(SIGPIPE, SIG_IGN);
+    a.split_backend = 1;
+  }
   puts("HOSTSHARE NATIVE BEGIN");
   if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_1) < 0) {
     perror("IO_LEVEL");
-    return 1;
+    goto done;
   }
-  pci_bdf_t bdf = pci_device_find(0, 0x1af4, 0x1049, PCI_CCODE_ANY);
+  bdf = pci_device_find(0, 0x1af4, 0x1049, PCI_CCODE_ANY);
   if (bdf == PCI_BDF_NONE)
     bdf = pci_device_find(0, 0x1af4, 0x1009, PCI_CCODE_ANY);
   if (bdf == PCI_BDF_NONE) {
@@ -241,11 +322,13 @@ int main(int argc, char **argv) {
   if (r16(a.common + 24) < 8 || r16(a.common + 28))
     goto done;
   w16(a.common + 24, 8);
-  a.dma =
-      mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_NOCACHE, MAP_PRIVATE | MAP_ANON | MAP_PHYS, NOFD, 0);
-  if (a.dma == MAP_FAILED || mem_offset(a.dma, NOFD, 16384, &a.physical, &contiguous) < 0 || a.physical < 0 ||
-      contiguous < 16384)
-    goto done;
+  if (!options.split) {
+    a.dma = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_NOCACHE,
+                 MAP_PRIVATE | MAP_ANON | MAP_PHYS, NOFD, 0);
+    if (a.dma == MAP_FAILED || mem_offset(a.dma, NOFD, 16384, &a.physical, &contiguous) < 0 ||
+        a.physical < 0 || contiguous < 16384)
+      goto done;
+  }
   memset(a.dma, 0, 16384);
   w64(a.common + 32, (uint64_t)a.physical);
   w64(a.common + 40, (uint64_t)a.physical + 128);
@@ -311,6 +394,14 @@ int main(int argc, char **argv) {
   __sync_synchronize();
   printf("HOSTSHARE F1 READY tag=%s features=%llx irq=%d dma=%llx\n", options.tag,
          (unsigned long long)selected, irq, (unsigned long long)a.physical);
+  if (options.split) {
+    if (write(ready[1], "R", 1) == 1) {
+      close(ready[1]);
+      ready[1] = -1;
+      rc = split_backend_loop(&a);
+    }
+    goto done;
+  }
   memset(body, 0, sizeof body);
   le32(body, 4096);
   body[4] = 8;
@@ -362,6 +453,16 @@ done:
     a.common[20] = 0;
     __sync_synchronize();
   }
+  if (a.split_backend && a.common) {
+    for (int i = 0; (a.common[20] || r16(a.common + 28)) && i < 100; ++i)
+      usleep(1000);
+    if (a.common[20] || r16(a.common + 28)) {
+      puts("HOSTSHARE SPLIT_RESET_UNCONFIRMED retain DMA until VM stop");
+      for (;;)
+        pause();
+    }
+    puts("HOSTSHARE SPLIT_RESET status=0 queue_enable=0");
+  }
   if (a.privileges_reduced) {
     uint8_t status = a.common ? a.common[20] : 255;
     uint16_t enabled = a.common ? r16(a.common + 28) : 1;
@@ -373,16 +474,23 @@ done:
     }
   }
   if (changed && !a.privileges_reduced) {
-    if (pci_device_write_cmd(h, original & ~4, &current) != PCI_ERR_OK || (current & 4)) {
+    if (pci_device_write_cmd(h, original & ~4, &current) != PCI_ERR_OK || (current & 4) ||
+        (a.split_backend && (pci_device_read_cmd(bdf, &current) != PCI_ERR_OK || (current & 4)))) {
       puts("HOSTSHARE cannot quiesce; retain DMA until VM stop");
       for (;;)
         pause();
     }
   }
-  if (a.interrupt >= 0)
-    InterruptDetach(a.interrupt);
-  if (menabled && !a.privileges_reduced)
-    pci_device_cfg_cap_disable(h, pci_reqType_e_UNSPECIFIED, mcap);
+  if (changed && a.split_backend)
+    puts("HOSTSHARE SPLIT_PCI bus_master=0");
+  if (a.interrupt >= 0 && InterruptDetach(a.interrupt) < 0 && a.split_backend) {
+    puts("HOSTSHARE SPLIT_IRQ_DETACH_FAILED retain DMA until VM stop");
+    for (;;)
+      pause();
+  }
+  if (menabled && !a.privileges_reduced &&
+      pci_device_cfg_cap_disable(h, pci_reqType_e_UNSPECIFIED, mcap) != PCI_ERR_OK && a.split_backend)
+    rc = 1;
   if (mcap)
     free(mcap);
   if (a.connection >= 0)
@@ -396,10 +504,35 @@ done:
       munmap(maps[i], maplen[i]);
   if (h && !a.privileges_reduced) {
     if (changed)
-      pci_device_write_cmd(h, original, NULL);
+      pci_device_write_cmd(h, a.split_backend ? original & ~4 : original, NULL);
     pci_device_detach(h);
   }
   ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_NONE);
+  if (ready[0] >= 0)
+    close(ready[0]);
+  int frontend_releasable = 0;
+  if (ready[1] >= 0) {
+    if (split.frontend > 0 && write(ready[1], "S", 1) == 1)
+      frontend_releasable = 1;
+    close(ready[1]);
+  }
+  if (split.shutdown_rcvid >= 0) {
+    if (MsgReply(split.shutdown_rcvid, 0, NULL, 0) == 0)
+      frontend_releasable = 1;
+    else
+      rc = 1;
+  }
+  if (split.channel >= 0)
+    ChannelDestroy(split.channel);
+  if (split.frontend > 0 && frontend_releasable) {
+    int status;
+    pid_t reaped;
+    do {
+      reaped = waitpid(split.frontend, &status, 0);
+    } while (reaped < 0 && errno == EINTR);
+    if (reaped != split.frontend || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
+      rc = 1;
+  }
   printf("HOSTSHARE NATIVE RC=%d pci=%s errno=%d\n", rc, pci_strerror(error), errno);
   return rc;
 }
