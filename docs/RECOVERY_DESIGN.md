@@ -203,7 +203,7 @@ The next target case is **one worker death after a completed read and before
 the next read on the same open file description**. A pass would cover only
 this boundary. The source above is still not a launch candidate.
 
-**Source review.** In `native/hostshare_supervisor.h`, the supervisor forks
+**Initial source review (before sibling frontend wiring below).** In `native/hostshare_supervisor.h`, the supervisor forks
 before BAR/IRQ/channel setup and waits for one exact child. It does not
 own the frontend, participate in frontend request admission, or retain the
 worker's IRQ attachment identity. In `native/hostshare_split.h` the frontend
@@ -361,9 +361,62 @@ publish an endpoint. The portable tests use synthetic records to exercise
 missing, stale, mismatched and out-of-order evidence.
 
 The experimental native idle-barrier path reports a post-reap fence: it
-provides neither an authorized supervisor signal nor PCI/reset, IRQ, or
-fresh-peer evidence. It still parks and retains DMA. Remaining source work
+provides neither an authorized supervisor signal nor complete PCI/reset, IRQ,
+or fresh-peer evidence. It still parks and retains DMA. Remaining source work
 includes native providers for both evidence records, uninterrupted ownership
 through handoff, a frontend that survives the worker, authenticated
 VERSION/ATTACH before publication, a bounded same-FD grant, and coordinated
 TERM cleanup. There is no native restart, replay, or admission to run R2.
+
+
+### Wave 1 sibling frontend checkpoint — recovery remains disabled
+
+Only `--mount-split-supervised --idle-barrier` now forks the frontend and
+worker as siblings. The supervisor owns both exact waits and the DMA mapping.
+The frontend gets its **initial** PID/channel over a pipe whose only writer
+after fork is the worker. The supervisor does not reap that worker before
+the frontend returns from ConnectAttach or loses its sole lifeline writer.
+Conversely, it retains the frontend PID until the worker is terminally
+reaped, since the worker authorizes MsgReceive by local kernel sender PID.
+The frontend uses the resulting coid without reconnecting, and negotiates
+generation 1 VERSION/ATTACH before mounting. This is startup provenance, not
+an authenticated replacement or evidence that numeric identifiers are fresh
+across generations. The ordinary R1 parent fence and startup path remain.
+
+Worker loss closes admission permanently; the mounted frontend and its OCBs
+are not exited or recreated by the supervisor. A subsequent read cannot
+continue across this fence. TERM of the frontend leaves the dispatcher and
+attempts namespace detach; the frontend's exit closes a private pipe. A
+still-owning worker stops service on loss of that writer (even if parked) and
+enters its existing reset/command/IRQ cleanup. No worker acknowledgment or
+exit authorizes release. The supervisor may reap both children but deliberately
+parks with the mapping. This is not a complete or bounded TERM receipt.
+
+After exact worker reap the supervisor independently samples its mapping
+and reads pinned BDF identity and PCI command state without writing device or
+ring memory. `POST_REAP_SAMPLE` is diagnostic only: no exclusive handle,
+status/queue reset readback, or exact old IRQ/route teardown is established.
+The public QNX 8 [InterruptDetach reference](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/i/interruptdetach.html)
+describes detaching a live attachment by ID; it does not supply an
+independent old attachment **and route** receipt suitable for this gate.
+Use a supported independent provider or move IRQ ownership to the supervisor;
+do not promote a worker exit or a PCI command sample into proof. There is no
+supervisor-directed kill, replacement attach, reader grant, or replay.
+
+**Build and admission gates.** Do not launch this checkpoint for acceptance.
+Before target admission, review/complete the exclusive PCI and reset provider,
+exact IRQ/route provider, authenticated replacement negotiation with admission
+still closed, same-open-FD grant, and bounded TERM with independent path and
+quiescence evidence. For the first separately approved SDK build, pin the
+source commit and green host CI, licensed SDK version/provenance, and build
+with `make qnx` (`qcc -Vgcc_ntox86_64`, warnings as errors); record ELF hash.
+Review the actual QNX APIs and fork/PCI-client, shared physical mapping,
+pipe, coid and reap behavior rather than treating the portable tests as
+native evidence. Before any boot, pin/hash the guest/IFS and independent
+read-only corpus and obtain the coordinator's serialized lease (2 GiB total,
+guest at most 1 GiB). Rebaseline default/R1 behavior on the exact build and
+validate fail-closed and normal TERM separately. Only after the native
+prerequisites and baseline pass, admit one synchronized between-RPC case
+with unchanged frontend and client FD, verified new PID/generation,
+rewalk/qid/next offset, independent suffix and full checksum. Preserve
+sanitized failures; no randomized or in-flight campaign is part of Wave 1.
