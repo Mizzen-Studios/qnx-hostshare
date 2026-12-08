@@ -334,3 +334,36 @@ draining an admitted handler, duplicate requests, peer/epoch/serial mismatches,
 index mismatches and fence precedence. It does not compile the native branch.
 No SDK build, guest launch or lease was used. The default mount and existing
 receipts are unchanged.
+
+### Post-reap evidence contract — host-tested, native providers absent
+
+`core/post_reap.h` checks a supervisor-private attempt after an authorized
+signal at the parked boundary and an exact terminal SIGKILL reap. It requires
+two independent records for that attempt, old PID/generation and pinned
+PCI/DMA identity:
+
+- A supervisor-held exclusive PCI handle with continuous DMA custody and
+  strictly ordered post-reap observations: acquire, status zero, queue 0
+  disabled, then PCI command with bus mastering off. A provider must retain
+  exclusive custody across these observations and until safe handoff; an
+  initial worker reset or a successful attach alone is not sufficient.
+- A separate kernel/route observation that the exact recorded old interrupt
+  attachment is detached and its exact route is retired. Capability state or
+  a reusable IRQ number cannot stand in for either lifetime identity.
+  The readbacks must be within the same monotonic attempt window.
+
+The fresh-peer validator compares a supervisor-provisioned endpoint with the
+authenticated transport observation: the same attempt, exact next generation,
+different worker PID, fresh process and endpoint incarnations, and exact
+channel. Reissued channel numbers alone convey no identity. These validators
+do not collect or authenticate observations, implement a native transport, or
+publish an endpoint. The portable tests use synthetic records to exercise
+missing, stale, mismatched and out-of-order evidence.
+
+The experimental native idle-barrier path reports a post-reap fence: it
+provides neither an authorized supervisor signal nor PCI/reset, IRQ, or
+fresh-peer evidence. It still parks and retains DMA. Remaining source work
+includes native providers for both evidence records, uninterrupted ownership
+through handoff, a frontend that survives the worker, authenticated
+VERSION/ATTACH before publication, a bounded same-FD grant, and coordinated
+TERM cleanup. There is no native restart, replay, or admission to run R2.

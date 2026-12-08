@@ -244,7 +244,7 @@ int main(int argc, char **argv) {
     if (options.idle_barrier && split_idle_prepare())
       goto done;
     if (options.supervised &&
-        (split_read_identity(split_find_device(), &pinned) || split_supervise(&a)))
+        (split_read_identity(split_find_device(), &pinned) || split_supervise(&a, &pinned)))
       goto done;
     if ((split.channel = ChannelCreate(0)) < 0 || pipe(ready))
       goto done;

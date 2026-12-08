@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include "idle_barrier.h"
+#include "post_reap.h"
 #include "exact_child.h"
 
 enum { SPLIT_DMA_SIZE = 16384 };
@@ -127,7 +128,7 @@ fence:
 
 /* Called before any BAR/IRQ/channel is created. Returns in the worker only
  * (0), or in the original process on a pre-fork failure (-1). */
-static int split_supervise(const struct adapter *a) {
+static int split_supervise(const struct adapter *a, const struct split_identity *pinned) {
   sigset_t hold, previous;
   struct sigaction waitable = {0};
   waitable.sa_handler = SIG_DFL;
@@ -160,8 +161,21 @@ static int split_supervise(const struct adapter *a) {
            WIFSIGNALED(status) ? WTERMSIG(status) : 0);
   else
     printf("HOSTSHARE SUPERVISOR_REAP_UNPROVED worker=%ld errno=%d\n", (long)worker, errno);
-  /* An exit status is not exclusive PCI reacquisition, IRQ teardown or
-   * independent device readback. No worker status can release this mapping. */
+  if (split_idle) {
+    /* No supervisor-issued signal or independent evidence providers exist.
+     * Do not manufacture any of them from a worker exit, shared fields or logs. */
+    struct hs_reap_expected expected = {
+      .scope = {.worker = worker, .generation = 1},
+      .target = {.bdf = pinned->bdf, .physical = a->physical, .length = SPLIT_DMA_SIZE},
+    };
+    memcpy(expected.target.config, pinned->ids, sizeof expected.target.config);
+    int terminal_signal = observed == 1 && WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+    unsigned gate = hs_post_reap_check(&expected, observed, terminal_signal,
+                                       0, 0, NULL, NULL);
+    printf("HOSTSHARE POST_REAP_FENCED gate=%u pci=unavailable irq=unavailable "
+           "fresh_peer=unavailable\n", gate);
+  }
+  /* No path releases this mapping or creates a replacement. */
   puts("HOSTSHARE SUPERVISOR_FENCED retain DMA until VM stop");
   for (;;)
     pause();
