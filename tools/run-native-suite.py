@@ -5,7 +5,7 @@ from handoff_oracle import verify as verify_conformance
 from handoff_preflight import config
 from recording_transport import match_lines,redact_payload_commands
 from serial_readback import transfer,parse_readback
-import boot_handoff,offline_boot,boot_runtime,split_r1
+import boot_handoff,offline_boot,boot_runtime,split_r1,stable_worker_acceptance,config_reload_acceptance
 import importlib.util
 _dev_spec=importlib.util.spec_from_file_location("dev_loop",Path(__file__).with_name("dev-loop.py"));dev_loop=importlib.util.module_from_spec(_dev_spec);_dev_spec.loader.exec_module(dev_loop)
 from stock_pin import load_stock_pin,HISTORICAL_STOCK,verify_stock_files
@@ -17,6 +17,9 @@ p.add_argument('--offline-original',type=Path,help='Original pinned disk for dis
 p.add_argument('--dev-app',type=Path)
 p.add_argument('--dev-manifest',type=Path)
 p.add_argument('--split-r1',action='store_true',help='Admitted split mount/conformance/TERM only; no crash or recovery')
+p.add_argument('--stable-worker',action='store_true',help=stable_worker_acceptance.SCOPE +
+               '; excludes ' + ', '.join(stable_worker_acceptance.EXCLUDES))
+p.add_argument('--with-f2',action='store_true',help='Opt in to separately admitted paced configuration edits')
 p.add_argument('--conformance',action='store_true')
 p.add_argument('--tag',default='f0test')
 p.add_argument('--mountpoint',default='/mnt/host')
@@ -33,13 +36,26 @@ if o.split_r1:
   p.error('split R1 requires the coordinator-admitted source SHA')
  if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
   p.error('split R1 must acquire the canonical shared lock itself')
+if o.with_f2 and not o.stable_worker:p.error('--with-f2 requires --stable-worker')
+if o.stable_worker:
+ if not __debug__:p.error('stable-worker preflight requires assertions enabled')
+ if not (o.conformance and o.stock_pin and o.image_kind=='stock' and not o.boot_stage and
+         not o.midread and not o.split_r1 and o.run_id=='hostshare-r2'):
+  p.error('stable-worker requires conformance, explicit stock pin, fixed run ID hostshare-r2, and no other lane')
+ admitted=os.environ.get('HS_STABLE_ADMITTED_SHA','')
+ if not re.fullmatch(r'[0-9a-f]{40}',admitted):
+  p.error('stable-worker requires the coordinator-admitted source SHA')
+ if o.with_f2 and os.environ.get('HS_F2_READY_SHA')!=admitted:
+  p.error('combined run requires a separate exact-source F2 readiness decision')
+ if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
+  p.error('stable-worker must acquire the canonical shared lock itself')
 if o.conformance and o.midread:p.error('--conformance is independent of the legacy death diagnostic')
 if o.stock_pin and o.image_kind!='stock':p.error('--stock-pin requires --image-kind stock')
 if o.boot_stage and (o.image_kind!='stock' or o.midread or not o.boot_overlay):p.error('boot stages require stock, overlay and no death lane')
 if not o.boot_stage and any((o.boot_overlay,o.boot_pin,o.dev_app,o.dev_manifest)):p.error('boot-only options require boot stage')
 if o.boot_stage=='verify' and not all((o.boot_pin,o.dev_app,o.dev_manifest,o.conformance)):p.error('verify requires boot pin, built client and conformance')
 if o.offline_original and (o.boot_stage!='verify' or o.stock_pin):p.error('offline-original requires verify without stock-pin')
-if o.split_r1:os.umask(0o077)
+if o.split_r1 or o.stable_worker:os.umask(0o077)
 stock_expected=load_stock_pin(o.stock_pin) if o.stock_pin else HISTORICAL_STOCK
 root=Path(__file__).resolve().parents[1]
 base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolve()
@@ -56,7 +72,12 @@ source_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True
 if o.split_r1:
  assert os.environ['HS_R1_ADMITTED_SHA']==source_sha==build.get('source_sha'),'admission/source/build mismatch'
  assert build.get('sdk_receipt_sha256') and re.fullmatch('[0-9a-f]{64}',build['sdk_receipt_sha256']),'SDK provenance pin required'
-if o.split_r1:
+if o.stable_worker:
+ assert admitted==source_sha==build.get('source_sha'),'admission/source/build mismatch'
+ for key, path in (('HS_STABLE_MANIFEST_SHA256',Path(os.environ['HS_BUILD_MANIFEST'])),
+                   ('HS_STABLE_ELF_SHA256',elf)):
+  assert path.is_file() and not path.is_symlink() and h(path)==os.environ[key],key
+if o.split_r1 or o.stable_worker:
  sdk_receipt=Path(os.environ['HS_BUILD_MANIFEST']).with_name('sdk-provenance.txt')
  assert sdk_receipt.is_file() and not sdk_receipt.is_symlink()
  assert h(sdk_receipt)==build['sdk_receipt_sha256'],'SDK provenance digest mismatch'
@@ -100,6 +121,8 @@ manifest={name:{'sha256':h(corpus/name),'size':(corpus/name).stat().st_size,'pos
 assert manifest==record,('synthetic corpus differs',manifest)
 if o.conformance:
  for i in range(180):(corpus/('page-%03d.txt'%i)).write_bytes(('page %d\n'%i).encode())
+if o.with_f2:
+ (corpus/'config.txt').write_bytes(config_reload_acceptance.CONFIGS[0])
 if o.boot_stage=='verify':
  (corpus/'loop-app').write_bytes(o.dev_app.read_bytes())
  loop_input=b'HostShare boot-mounted developer loop verified.\n';(corpus/'loop-input.txt').write_bytes(loop_input)
@@ -113,6 +136,12 @@ args+=['-fsdev','local,id=f0,path='+str(corpus)+',security_model=none,readonly=o
 report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v1','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':60,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
 if o.split_r1:
  report.update(lane='R1_SPLIT_NORMAL_ONLY',sdk_receipt_sha256=build['sdk_receipt_sha256'],recovery_tested=False)
+if o.stable_worker:
+ report.update(lane='STABLE_WORKER',scope=stable_worker_acceptance.SCOPE,
+               excludes=list(stable_worker_acceptance.EXCLUDES),
+               sdk_receipt_sha256=build['sdk_receipt_sha256'],
+               manifest_sha256=h(Path(os.environ['HS_BUILD_MANIFEST'])),
+               f2={'status':'NOT_RUN' if o.with_f2 else 'NOT_REQUESTED'})
 (out/'started.json').write_text(json.dumps(report,indent=2)+'\n')
 rawpath=root/'.local'/('suite-'+o.run_id+'-raw.bin')
 # Private append-only RX/TX events may contain OWN ELF bytes. Never publish these.
@@ -137,7 +166,7 @@ def until(marker,timeout=60,start=0):
   if marker in match_lines(bytes(serial[start:])):return bytes(serial[start:]).decode(errors='replace')
  raise TimeoutError(marker.decode())
 def command(cmd,marker,timeout=60,record=True):
- cmd=cmd.replace('/mnt/host',o.mountpoint)
+ if not o.stable_worker:cmd=cmd.replace('/mnt/host',o.mountpoint)
  start=len(serial)
  if record:report['commands'].append(cmd)
  payload=(cmd+'\n').encode()
@@ -190,7 +219,7 @@ try:
   nonce=os.urandom(16).hex();begin=('HB_BEGIN_'+nonce).encode();end=('HB_END_'+nonce).encode();done='HB_DONE_'+nonce;status='HB_RC_'+nonce
   start=len(serial);binary_window=start
   text=command("printf '\\n%s\\n' '"+begin.decode()+"'; od -An -v -tx1 "+destination+'; HB_RESULT=$?; echo '+end.decode()+'; echo '+status+'=$HB_RESULT; echo '+done,done,timeout,record=False)
-  if rc(text,status)!=0:raise RuntimeError('guest od unavailable/failed')
+  if (boot_runtime.status(text,status) if o.stable_worker else rc(text,status))!=0:raise RuntimeError('guest od unavailable/failed')
   observed=parse_readback(text.encode(),begin,end)
   del serial[start:];serial.extend(b'[OWN ELF READBACK REDACTED; bytes captured]\n');binary_window=None
   return observed
@@ -203,13 +232,16 @@ try:
   report['native_copy_byte_exact']=True;report['copy_bytes']=len(data)
   report['transfer_route']='ack octal64; actual guest od byte comparison; host SHA256 (no guest hash applet)'
   text=save('exec-mode',command('chmod 700 '+app+'; echo EXEC_MODE_RC=$?; echo HS_EXEC_MODE_READY','HS_EXEC_MODE_READY'))
-  if rc(text,'EXEC_MODE_RC')!=0:raise RuntimeError('verified ELF permissions failed')
+  if (boot_runtime.status(text,'EXEC_MODE_RC') if o.stable_worker else rc(text,'EXEC_MODE_RC'))!=0:raise RuntimeError('verified ELF permissions failed')
  if o.boot_stage=='prepare':
   script=boot_handoff.hook(o.tag,o.mountpoint)
   report['boot_hook_transfer']=transfer(script,'/boot/onboot',exchange,event,readback=readback,chunk_bytes=64,timeout=20,budget=120)
   text=save('boot-seal',command('umount /boot; echo BOOT_SEAL_RC=$?; echo BOOT_SEAL_DONE','BOOT_SEAL_DONE'))
   if rc(text,'BOOT_SEAL_RC')!=0:raise RuntimeError('boot filesystem not sealed')
   report['status']='PASS_BOOT_PREPARED'
+ elif o.stable_worker:
+  stable_worker_acceptance.run(command,save,app,guest+'/stable-worker',o.mountpoint,o.tag,corpus,report,f2=o.with_f2)
+  report['status']='PASS_STABLE_WORKER_F2' if o.with_f2 else 'PASS_STABLE_WORKER'
  elif o.split_r1:
   log=guest+'/split.log'
   text=save('split-start',command(app+' --tag '+o.tag+' --mountpoint '+o.mountpoint+' --pci-line --mount-split > '+log+' 2>&1 & HS_PID=$!; echo BACKEND_PID=$HS_PID; sleep 3; cat '+log+'; echo SPLIT_START_DONE','SPLIT_START_DONE'))
@@ -324,12 +356,25 @@ finally:
   pin={'schema':'hostshare.boot-overlay.v1','overlay_sha256':boot_handoff.digest(o.boot_overlay),'base_sha256':h(disk),'elf_sha256':h(elf),'hook_sha256':__import__('hashlib').sha256(boot_handoff.hook(o.tag,o.mountpoint)).hexdigest(),'tag':o.tag,'mountpoint':o.mountpoint,'sealed':True}
   (out/'boot-overlay-pin.json').write_text(json.dumps(pin,indent=2)+'\n')
  if report['disk_sha256_after']!=report['disk_sha256'] or report['image_sha256_after']!=report['image_sha256']:report.update(status='FAIL',error='base artifact changed')
+ if o.stable_worker:
+  if any(line.split()[0] in ('max','oom','oom_kill') and int(line.split()[1])
+         for line in report['memory_events'].splitlines()):
+   report.update(status='FAIL',error='target memory cap event')
  event({'event':'runner_terminal','status':report['status'],'qemu_exit_rc':r.returncode,'stopped_reaped':True,'mono':time.monotonic()})
  eventlog.close()
  rawpath.write_bytes(serial)
  if binary_window is not None:del serial[binary_window:];serial.extend(b'[FAILED ELF READBACK REDACTED]\n')
  (out/'serial.txt').write_text(redact_payload_commands(serial.decode(errors='replace')))
  (out/'memory.jsonl').write_text(''.join(json.dumps(v)+'\n' for v in samples))
+ if o.stable_worker:
+  public={key:report[key] for key in (
+      'lane','scope','excludes','status','source_sha','elf_sha256','manifest_sha256','sdk_receipt_sha256',
+      'image_sha256','disk_sha256','image_sha256_after','disk_sha256_after','caps','nice','reserve_bytes',
+      'memory_peak','memory_events','native_copy_byte_exact','same_fd','replacement','checksum_1MiB',
+      'f2','qemu_exit_rc','stopped_reaped','error_type') if key in report}
+  for gate in ('conformance','normal_stop'):
+   public[gate]=report.get(gate,{}).get('passed',False)
+  (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
  if o.split_r1:
   public_keys=('lane','status','error_type','source_sha','elf_sha256','image_sha256','disk_sha256',
                'sdk_receipt_sha256','recovery_tested','caps','nice','memory_peak','memory_events',
@@ -340,4 +385,4 @@ finally:
   (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
  (out/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report),flush=True)
-raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1') else 1)
+raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1','PASS_STABLE_WORKER','PASS_STABLE_WORKER_F2') else 1)

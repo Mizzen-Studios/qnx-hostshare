@@ -116,15 +116,21 @@ class FeatureA(unittest.TestCase):
   source=ast.parse((ROOT/'tools/run-native-suite.py').read_text())
   fn=next(x for x in ast.walk(source) if isinstance(x,ast.FunctionDef) and x.name=='readback')
   code=compile(ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[])),'actual-readback-callback','exec')
+  from types import SimpleNamespace
+  import boot_runtime
+  duplicate=False
   def command(cmd,marker,timeout,record):
    self.assertFalse(record)
-   return subprocess.check_output(['/bin/sh','-c',cmd],stderr=subprocess.STDOUT,timeout=timeout).decode()
+   text=subprocess.check_output(['/bin/sh','-c',cmd],stderr=subprocess.STDOUT,timeout=timeout).decode()
+   return text + next(line for line in text.splitlines() if line.startswith('HB_RC_'))+'\n' if duplicate else text
   def rc(text,key):
    m=re.search('^'+re.escape(key)+r'=(\d+)$',text,re.M);return int(m[1]) if m else None
-  namespace={'os':os,'serial':bytearray(),'command':command,'rc':rc,'parse_readback':parse_readback,'binary_window':None}
+  namespace={'os':os,'serial':bytearray(),'command':command,'rc':rc,'parse_readback':parse_readback,'binary_window':None,'o':SimpleNamespace(stable_worker=True),'boot_runtime':boot_runtime}
   exec(code,namespace)
   with self.localtemp() as tmp:
    p=Path(tmp)/'bytes';p.write_bytes(bytes(range(256)))
    self.assertEqual(namespace['readback'](str(p),2),bytes(range(256)))
    self.assertIsNone(namespace['binary_window'])
    with self.assertRaises(RuntimeError):namespace['readback'](str(p)+'-missing',2)
+   duplicate=True
+   with self.assertRaises(ValueError):namespace['readback'](str(p),2)
