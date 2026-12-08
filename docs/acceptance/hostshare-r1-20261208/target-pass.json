@@ -1,0 +1,66 @@
+{
+  "lane": "R1_SPLIT_NORMAL_ONLY",
+  "status": "PASS_SPLIT_R1",
+  "source_sha": "a8043d47bd6cf936921ede658a928600c935c99e",
+  "elf_sha256": "425cb6e1c9e175c76cf8e1271bb96c822d8376160b1db8f962e200b23e7743f7",
+  "image_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "sdk_receipt_sha256": "cead2840b365d89a57f5a06a388a7bc3e5e5a8283199097fec1d44f470a4caee",
+  "recovery_tested": false,
+  "caps": {
+    "cpu.max": "100000 100000",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0"
+  },
+  "nice": 15,
+  "memory_peak": 574492672,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0\n",
+  "native_copy_byte_exact": true,
+  "split": {
+    "generation": 1,
+    "mapping_and_privilege_gates": true,
+    "distinct_frontend_and_backend_pids": true
+  },
+  "checksum_1MiB": {
+    "passed": true,
+    "posix_cksum": 2572415250,
+    "bytes": 1048576,
+    "fixture_sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83"
+  },
+  "qemu_exit_rc": 0,
+  "stopped_reaped": true,
+  "conformance": true,
+  "normal_stop": true,
+  "retained_artifact_admission": {
+    "explicit_coordinator_exception_for_this_target_only": true,
+    "basis": "Completed compile and verified artifact bindings are separate from the failed clean SDK shutdown gate.",
+    "original_builder_receipt": "builder-failure.json",
+    "original_builder_receipt_commit": "784afdf63ba4f9b7e1b49121ecf64a8549dbe5a1",
+    "original_builder_status": "FAIL",
+    "elf_sha256": "425cb6e1c9e175c76cf8e1271bb96c822d8376160b1db8f962e200b23e7743f7",
+    "build_manifest_sha256": "954367004933edcb43179b768079b31f3d623c5160bbd800e396c80329f373c4",
+    "sdk_receipt_sha256": "cead2840b365d89a57f5a06a388a7bc3e5e5a8283199097fec1d44f470a4caee",
+    "sdk_tool_hashes_builder_recorded_only": true
+  },
+  "previous_launcher_failure_receipt": "target-preflight-failure.json",
+  "corrected_runbook_commit": "06fafe64",
+  "wrapper_invocation": "sh",
+  "target_boots": 1,
+  "retries": 0,
+  "new_builder_boots": 0,
+  "new_builds": 0,
+  "guest_mib": 512,
+  "guest_vcpus": 1,
+  "tcg_cache_mib": 256,
+  "nic_enabled": false,
+  "snapshot_disk": true,
+  "reserve_bytes": 67108864,
+  "stock_base_images_unchanged": true,
+  "runner_exit_rc": 0,
+  "cleanup": {
+    "qemu_census_empty": true,
+    "pending_sdk_queue_empty": true,
+    "canonical_lease_acquirable": true,
+    "cleanup_probe_released_lease": true
+  }
+}

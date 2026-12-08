@@ -1,10 +1,13 @@
 # HostShare R1: split mount and normal detach
 
-**Target NOT RUN.** R1 is the first of three coordinated HostShare milestones. This
-lane exercises one target boot, no crash, respawn, remount, or active-DMA kill.
-The installed-SDK builder needs separate explicit admission and is stopped
-and reaped before the target lease. Keep the lock reserved for CANopy until
-the coordinator releases it. Never queue a job while waiting.
+**Target PASS (2026-12-08).** The [sanitized target receipt](acceptance/hostshare-r1-20261208/target-pass.json)
+records one stock QNX boot with the hash-bound retained ELF under an explicit
+target-only exception. Split mount, privilege and DMA identity, the independent
+1 MiB checksum, conformance, and normal frontend TERM detach all passed. QEMU
+exited 0 and was reaped; stock images were unchanged, the pending SDK queue was
+empty and the canonical lease was released. No crash, respawn, remount, or
+active-DMA kill was tested. The earlier builder shutdown and launcher failures
+remain failures; this run did not rebuild the ELF.
 
 ## 2026-12-08 builder attempt: FAIL, target blocked
 
