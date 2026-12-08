@@ -117,6 +117,20 @@ static int reopen(struct hs_frontend *front, struct hs_read_handle *h) {
   return 0;
 }
 
+static int recover(struct hs_frontend *front) {
+  uint64_t serial = 0;
+  front->fenced = 1;
+  if (front->generation == UINT64_MAX || !front->ops->quiesce || !front->ops->attach ||
+      front->ops->quiesce(front->context, front->generation) ||
+      front->ops->attach(front->context, front->generation + 1, &serial) ||
+      serial < 2 || serial == UINT64_MAX)
+    return EIO;
+  ++front->generation;
+  front->serial = serial;
+  front->fenced = 0;
+  return 0;
+}
+
 int hs_backend_read(struct hs_frontend *front, struct hs_read_handle *h,
                     void *out, size_t count, size_t *received) {
   uint8_t request[HS_IPC_MAX], reply[HS_IPC_MAX], body[16];
@@ -133,7 +147,19 @@ int hs_backend_read(struct hs_frontend *front, struct hs_read_handle *h,
   if (!count)
     return 0;
   const uint64_t saved_offset = h->offset;
-  for (unsigned attempt = 0; attempt < 2; ++attempt) {
+  int transitioned = 0;
+  if (front->ops->probe) {
+    enum hs_ipc_result state = front->ops->probe(front->context, front->generation);
+    if (state == HS_IPC_DEAD) {
+      if (recover(front))
+        return EIO;
+      transitioned = 1;
+    } else if (state != HS_IPC_OK) {
+      front->fenced = 1;
+      return EIO;
+    }
+  }
+  for (;;) {
     if (h->generation != front->generation) {
       int e = reopen(front, h);
       if (e)
@@ -164,15 +190,11 @@ int hs_backend_read(struct hs_frontend *front, struct hs_read_handle *h,
       *received = got;
       return 0;
     }
-    if (result != HS_IPC_DEAD || attempt || front->generation == UINT64_MAX ||
-        !front->ops->restart)
+    if (result != HS_IPC_DEAD || transitioned || !front->ops->replay_inflight)
       break;
-    front->fenced = 1;
-    if (front->ops->restart(front->context, front->generation, front->generation + 1))
+    if (recover(front))
       return EIO;
-    ++front->generation;
-    front->serial = 0;
-    front->fenced = 0;
+    transitioned = 1;
   }
   front->fenced = 1;
   return EIO;

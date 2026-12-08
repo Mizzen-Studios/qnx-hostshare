@@ -34,9 +34,20 @@ int hs_backend_accept(struct hs_backend_peer *, const uint8_t *, size_t,
 enum hs_ipc_result { HS_IPC_OK, HS_IPC_DEAD, HS_IPC_UNCERTAIN };
 struct hs_backend_ops {
   enum hs_ipc_result (*call)(void *, const uint8_t *, size_t, uint8_t *, size_t *);
-  /* Success asserts death reaped, DMA lifetime and reset proven, replacement
-   * initialized, and VERSION/ATTACH complete for the new generation. */
-  int (*restart)(void *, uint64_t, uint64_t);
+  /* Optional pre-send liveness check. DEAD requires an authoritative reap,
+   * not an IPC error, PID absence, or a worker self-report. */
+  enum hs_ipc_result (*probe)(void *, uint64_t);
+  /* Called while fenced, only after DEAD. Success requires exclusive
+   * reacquisition, uninterrupted DMA pinning, reset and queue-disabled
+   * readback, bus mastering off and old IRQ ownership gone. This callback
+   * must not clear queue memory or start the replacement queue. */
+  int (*quiesce)(void *, uint64_t);
+  /* May initialize the queue only after quiesce succeeds. Stage the new
+   * link and complete VERSION/ATTACH; return the last handshake serial.
+   * On failure retain DMA and do not expose the link to client operations. */
+  int (*attach)(void *, uint64_t, uint64_t *);
+  /* Mid-RPC replay is off unless explicitly enabled by the platform. */
+  int replay_inflight;
   /* Rewalk/lopen; return qid.path for comparison. Failure fences the frontend. */
   int (*reopen)(void *, const char *, uint32_t *, uint64_t *);
 };
@@ -52,7 +63,8 @@ struct hs_read_handle {
   uint32_t fid;
 };
 /* Regular files only. Returns local errno; offset/data unchanged on failure.
- * A lost READ gets at most one replay; directory cookies are not replayable. */
+ * A lost READ gets at most one replay if opted in; directory cookies are
+ * not replayable. At most one generation transition per call. */
 int hs_backend_read(struct hs_frontend *, struct hs_read_handle *,
                     void *, size_t, size_t *);
 #endif

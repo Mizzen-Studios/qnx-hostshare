@@ -112,7 +112,7 @@ static int split_reopen(void *context, const char *path, uint32_t *fid, uint64_t
   return 0;
 }
 
-static const struct hs_backend_ops split_ops = {split_call, NULL, split_reopen};
+static const struct hs_backend_ops split_ops = {.call = split_call, .reopen = split_reopen};
 
 static int getattr_fid(uint32_t fid, struct hs_frame *frame) {
   uint8_t b[12] = {0};
@@ -234,9 +234,9 @@ static int mount_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) 
     a->replay.offset = (uint64_t)ocb->offset;
     size_t n;
     e = hs_backend_read(&split.state, &a->replay, mount_reply, limit, &n);
+    a->fid = a->replay.fid;
     if (e)
       return e;
-    a->fid = a->replay.fid;
     ocb->offset = (off_t)a->replay.offset;
     _IO_SET_READ_NBYTES(ctp, n);
     return _RESMGR_PTR(ctp, mount_reply, n);
