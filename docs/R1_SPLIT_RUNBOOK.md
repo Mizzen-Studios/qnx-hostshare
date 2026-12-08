@@ -30,7 +30,12 @@ durably as they arrive. Require guest-initiated shutdown evidence and independen
 recorded QEMU and owner exits of 0. A QMP quit or scope termination is cleanup
 only, never a pass. Preserve the same resource limits and use a clean checkout
 at the exact admitted SHA (not the receipt commit), or obtain a new source pin.
-Only consider separate target admission after a clean builder repeat.
+The later [target preflight failure receipt](acceptance/hostshare-r1-20261208/target-preflight-failure.json)
+records a target-only coordinator exception for the retained ELF despite the
+failed builder shutdown. The direct launcher exited 126 because the script
+was not executable; the capped runner did not start and no target boot was
+used. Keep both receipts as failures. The exception is not a builder pass or
+permission to launch while CANopy is the only admitted lease owner.
 
 ## After the coordinator admits the pinned SHA and builder
 
@@ -73,13 +78,22 @@ existing untouched stock pair. Host verification matched these exact pins:
 }
 ```
 
-Save the pin JSON in a private local file; run once from the clean checkout:
+Save the pin JSON in a private local file. For the retained ELF, run from a
+clean detached checkout of `a8043d47bd6cf936921ede658a928600c935c99e`, set
+`ADMITTED_SHA` to that same SHA, and rehash the ELF, build manifest, and SDK
+provenance against the target preflight receipt before launch. Do not check out
+this documentation fix in place of the build source: the runner requires HEAD,
+the admitted SHA, and the manifest source SHA to match. The launcher and harness
+pins do not change; explicit `sh` reads the existing mode-100644 wrapper.
+
+After a coordinator handoff and explicit target authorization, run once from
+that checkout with absolute artifact and pin paths:
 
 ```sh
 HS_LOCK=/home/ubuntu/qnx-host/native-test.lock \
 HS_R1_ADMITTED_SHA="$ADMITTED_SHA" \
 HS_ELF="$ELF" HS_BUILD_MANIFEST="$MANIFEST" HS_IFS="$IFS_IMAGE" HS_DISK="$DISK_IMAGE" \
-  tools/run-native-suite.sh --split-r1 --image-kind stock --stock-pin "$PIN" \
+  sh tools/run-native-suite.sh --split-r1 --image-kind stock --stock-pin "$PIN" \
   --run-id hostshare-r1 --tag f0test --mountpoint /mnt/host --conformance
 ```
 

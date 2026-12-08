@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,46 @@ class DocumentationContract(unittest.TestCase):
             self.assertIn('ESRCH3', source)
             self.assertIn('export HS_BUILD_MANIFEST=/absolute/path/to/fresh-build-source-hashes.json', source)
             self.assertNotIn('export HS_BUILD_MANIFEST="$PWD/docs/acceptance/', source)
+
+    def test_r1_runbook_reaches_capped_runner_without_executable_wrapper(self):
+        page = (ROOT / 'docs/R1_SPLIT_RUNBOOK.md').read_text()
+        blocks = [block for block in re.findall(r'```sh\n(.*?)```', page, re.S)
+                  if '--split-r1' in block]
+        self.assertEqual(len(blocks), 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            sandbox = Path(temporary)
+            (sandbox / 'tools').mkdir()
+            wrapper = sandbox / 'tools/run-native-suite.sh'
+            shutil.copyfile(ROOT / 'tools/run-native-suite.sh', wrapper)
+            wrapper.chmod(0o644)
+
+            # Isolated PATH: no actual systemd-run, Python runner, or QEMU can run.
+            bin_dir = sandbox / 'bin'
+            bin_dir.mkdir()
+            for name in ('sh', 'dirname'):
+                (bin_dir / name).symlink_to(shutil.which(name))
+            scope = bin_dir / 'systemd-run'
+            scope.write_text('#!/bin/sh\nprintf "%s\\n" "$HS_LOCK" "$HS_R1_ADMITTED_SHA" "$@"\n')
+            scope.chmod(0o700)
+
+            fixture = sandbox / 'fixture with spaces'
+            fixture.touch()
+            admitted = 'a' * 40
+            env = dict(PATH=str(bin_dir), ADMITTED_SHA=admitted,
+                       **dict.fromkeys(('ELF', 'MANIFEST', 'IFS_IMAGE', 'DISK_IMAGE', 'PIN'),
+                                       str(fixture)))
+            result = subprocess.run(['/bin/sh', '-eu', '-c', blocks[0]], cwd=sandbox,
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [
+                '/home/ubuntu/qnx-host/native-test.lock', admitted,
+                '--user', '--scope', '--quiet', '-p', 'CPUQuota=100%',
+                '-p', 'MemoryMax=2G', '-p', 'MemorySwapMax=0',
+                'nice', '-n', '15', 'python3', 'tools/run-native-suite.py',
+                '--split-r1', '--image-kind', 'stock', '--stock-pin', str(fixture),
+                '--run-id', 'hostshare-r1', '--tag', 'f0test', '--mountpoint',
+                '/mnt/host', '--conformance',
+            ])
 
     def test_living_contract_media_not_written_only(self):
         source = (ROOT / 'docs/CURRENT_CONTRACT.md').read_text()
