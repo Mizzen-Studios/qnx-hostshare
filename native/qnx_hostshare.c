@@ -27,7 +27,7 @@ static void le32(uint8_t *p,uint32_t n){for(int i=0;i<4;i++)p[i]=(uint8_t)(n>>(i
 static uint32_t get32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static int exchange(struct adapter *a,uint8_t type,uint16_t tag,const uint8_t *body,size_t len,uint8_t reply,struct hs_frame *frame){
  uint8_t *tx=a->dma+8192,*rx=a->dma+12288;size_t n;struct hs_desc *d=(struct hs_desc *)a->dma;struct _pulse pulse;
- if(hs_9p_encode(tx,4096,4096,type,tag,body,len,&n))return -1;
+ if(hs_9p_encode(tx,4096,4096,type,tag,body,len,&n))return EIO;
  memset(rx,0,4096);d[0]=(struct hs_desc){(uint64_t)a->physical+8192,(uint32_t)n,1,1};d[1]=(struct hs_desc){(uint64_t)a->physical+12288,4096,2,0};
  w16(a->dma+128+4+2*(a->avail%8),0);__sync_synchronize();a->avail++;w16(a->dma+130,a->avail);__sync_synchronize();*a->doorbell=0;
  struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
@@ -35,21 +35,21 @@ static int exchange(struct adapter *a,uint8_t type,uint16_t tag,const uint8_t *b
  unsigned shared_pulses=0;uint32_t id,count;
  for(;;){
   clock_gettime(CLOCK_MONOTONIC,&now);uint64_t current=(uint64_t)now.tv_sec*1000000000+now.tv_nsec;
-  if(current>=deadline){fprintf(stderr,"IRQ deadline shared=%u\n",shared_pulses);return -1;}
+  if(current>=deadline){fprintf(stderr,"IRQ deadline shared=%u\n",shared_pulses);return EIO;}
   uint64_t timeout=deadline-current;
-  if(TimerTimeout(CLOCK_MONOTONIC,_NTO_TIMEOUT_RECEIVE,NULL,&timeout,NULL)<0)return -1;
-  if(MsgReceivePulse(a->channel,&pulse,sizeof pulse,NULL)<0){perror("IRQ pulse wait");return -1;}
+  if(TimerTimeout(CLOCK_MONOTONIC,_NTO_TIMEOUT_RECEIVE,NULL,&timeout,NULL)<0)return EIO;
+  if(MsgReceivePulse(a->channel,&pulse,sizeof pulse,NULL)<0){perror("IRQ pulse wait");return EIO;}
   uint16_t used=r16(a->dma+4098);__sync_synchronize();uint8_t isr=*a->isr;
-  if(InterruptUnmask(a->irq,a->interrupt)<0){perror("InterruptUnmask");return -1;}
-  if(pulse.code!=_PULSE_CODE_MINAVAIL+1)return -1;
+  if(InterruptUnmask(a->irq,a->interrupt)<0){perror("InterruptUnmask");return EIO;}
+  if(pulse.code!=_PULSE_CODE_MINAVAIL+1)return EIO;
   if(used==a->used){shared_pulses++;continue;}
-  if(used!=(uint16_t)(a->used+1)){fprintf(stderr,"IRQ/used mismatch isr=%u used=%u\n",isr,used);return -1;}
+  if(used!=(uint16_t)(a->used+1)){fprintf(stderr,"IRQ/used mismatch isr=%u used=%u\n",isr,used);return EIO;}
   if(!a->msix && !(isr&1))printf("HOSTSHARE ISR_HINT_ZERO used=%u\n",used);
   size_t entry=4100+8*(a->used%8);id=r32(a->dma+entry);count=r32(a->dma+entry+4);a->used++;break;
  }
  if(shared_pulses)printf("HOSTSHARE SHARED_PULSES ignored=%u\n",shared_pulses);
- if(id!=0||count<7||count>4096||hs_9p_decode(rx,count,4096,tag,reply,frame))return -1;
- if(frame->kind==7){fprintf(stderr,"9P remote errno=%u\n",get32(frame->body));return -1;}
+ if(id!=0||count<7||count>4096||hs_9p_decode(rx,count,4096,tag,reply,frame))return EIO;
+ if(frame->kind==7){fprintf(stderr,"9P remote errno=%u\n",get32(frame->body));return hs_9p_errno(get32(frame->body));}
  printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n",type,frame->kind,count);return 0;
 }
 #include "hostshare_mount.h"
@@ -72,8 +72,8 @@ int main(int argc,char **argv){
  if(ThreadCtl(_NTO_TCTL_IO_LEVEL,(void *)(uintptr_t)_NTO_IO_LEVEL_1)<0){perror("IO_LEVEL");return 1;}
  pci_bdf_t bdf=pci_device_find(0,0x1af4,0x1049,PCI_CCODE_ANY);
  if(bdf==PCI_BDF_NONE)bdf=pci_device_find(0,0x1af4,0x1009,PCI_CCODE_ANY);
- if(bdf==PCI_BDF_NONE){puts("HOSTSHARE absent");goto done;}
- h=pci_device_attach(bdf,pci_attachFlags_e_EXCLUSIVE,&error);if(!h)goto done;
+ if(bdf==PCI_BDF_NONE){fprintf(stderr,"HOSTSHARE virtio-9p PCI device not found; check QEMU readonly export wiring\n");goto done;}
+ h=pci_device_attach(bdf,pci_attachFlags_e_EXCLUSIVE,&error);if(!h){fprintf(stderr,"HOSTSHARE virtio-9p PCI attach failed: %s\n",pci_strerror(error));goto done;}
  if((error=pci_device_read_ba(h,&nb,bars,pci_reqType_e_UNSPECIFIED))!=PCI_ERR_OK||nb<0||nb>6)goto done;
  for(int i=0;i<256;i++)if(pci_device_cfg_rd8(bdf,(unsigned)i,&config[i])!=PCI_ERR_OK)goto done;
  for(int i=0;i<nb;i++)if(bars[i].bar_num<6&&bars[i].type==pci_asType_e_MEM)sizes[bars[i].bar_num]=bars[i].size;
@@ -94,7 +94,8 @@ int main(int argc,char **argv){
  volatile uint8_t *device=(volatile uint8_t *)maps[regions[3].bar]+regions[3].offset;
  uint8_t device_config[257]={0};size_t dn=regions[3].length<sizeof device_config?regions[3].length:sizeof device_config;
  for(size_t i=0;i<dn;i++)device_config[i]=device[i];
- if(hs_mount_tag(device_config,dn,&tag,&taglen)||taglen!=strlen(options.tag)||memcmp(tag,options.tag,taglen))goto done;
+ if(hs_mount_tag(device_config,dn,&tag,&taglen)){fprintf(stderr,"HOSTSHARE malformed virtio-9p device tag\n");goto done;}
+ if(taglen!=strlen(options.tag)||memcmp(tag,options.tag,taglen)){fprintf(stderr,"HOSTSHARE mount tag mismatch: expected %s (device tag length %u)\n",options.tag,(unsigned)taglen);goto done;}
  a.common[20]=0;for(int i=0;a.common[20]&&i<100;i++)usleep(1000);if(a.common[20])goto done;
  a.common[20]=1;a.common[20]=3;w32(a.common,0);uint64_t offered=r32(a.common+4);w32(a.common,1);offered|=(uint64_t)r32(a.common+4)<<32;
  if(hs_features(offered,&selected))goto done;

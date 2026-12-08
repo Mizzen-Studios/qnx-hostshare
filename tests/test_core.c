@@ -1,4 +1,5 @@
 #include "hostshare.h"
+#include <errno.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -30,6 +31,19 @@ static void roundtrip(uint8_t kind,uint8_t *body,size_t nb){
  assert(hs_9p_decode(wire,n,512,(uint16_t)(tag-1),kind,&f));
  wire[n]=0;w32(wire,(uint32_t)n+1);assert(hs_9p_decode(wire,n+1,512,tag,kind,&f));
 }
+static void wire_errors(void){
+ const struct {uint32_t wire; int local;} cases[]={
+  {2,ENOENT},{13,EACCES},{20,ENOTDIR},{21,EISDIR},{40,ELOOP},
+  {36,ENAMETOOLONG},{0,EIO},{5,EIO},{UINT32_MAX,EIO}
+ };
+ uint8_t body[4],wire[11];size_t n;struct hs_frame f;
+ for(size_t i=0;i<sizeof cases/sizeof *cases;i++){
+  w32(body,cases[i].wire);
+  assert(!hs_9p_encode(wire,sizeof wire,512,7,12,body,4,&n));
+  assert(!hs_9p_decode(wire,n,512,12,117,&f));assert(f.kind==7);
+  assert(hs_9p_errno(cases[i].wire)==cases[i].local);
+ }
+}
 static void protocol(void){
  uint8_t body[256]={0},wire[512];size_t n;struct hs_frame f;unsigned i;
  const uint8_t version[]={0,32,0,0,8,0,'9','P','2','0','0','0','.','L'};
@@ -54,4 +68,4 @@ static void protocol(void){
  /* Deterministic malformed inputs; zero payloads are not live traffic. */
  for(i=0;i<512;i++){memset(wire,0,sizeof wire);assert(hs_9p_decode(wire,i,512,12,117,&f));}
 }
-int main(void){transport();protocol();puts("C_CORE_PASS transport/protocol groups; synthetic fixtures only; native NOT_RUN");return 0;}
+int main(void){transport();protocol();wire_errors();puts("C_CORE_PASS transport/protocol groups; synthetic fixtures only; native NOT_RUN");return 0;}

@@ -1,5 +1,20 @@
 #include "hostshare.h"
 #include <string.h>
+#include <errno.h>
+
+/* 9P2000.L sends Linux errno numbers, not the local ABI. */
+int hs_9p_errno(uint32_t wire_errno){
+ switch(wire_errno){
+ case 2: return ENOENT;
+ case 13: return EACCES;
+ case 20: return ENOTDIR;
+ case 21: return EISDIR;
+ case 40: return ELOOP;
+ case 36: return ENAMETOOLONG;
+ default: return EIO;
+ }
+}
+
 static uint16_t u16(const uint8_t *p){return (uint16_t)(p[0]|((uint16_t)p[1]<<8));}
 static uint32_t u32(const uint8_t *p){return (uint32_t)u16(p)|((uint32_t)u16(p+2)<<16);}
 static void w32(uint8_t *p,uint32_t n){unsigned i;for(i=0;i<4;i++)p[i]=(uint8_t)(n>>(8*i));}

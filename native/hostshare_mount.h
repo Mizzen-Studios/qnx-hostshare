@@ -18,7 +18,7 @@ static uint16_t next_tag=1;
 static uint8_t mount_reply[8192];
 static int rpc(uint8_t type,const void *body,size_t n,uint8_t reply,struct hs_frame *f){
  uint16_t tag=next_tag++;if(next_tag==HS_NOTAG)next_tag=1;
- return exchange(mount_adapter,type,tag,body,n,reply,f)?EIO:EOK;
+ return exchange(mount_adapter,type,tag,body,n,reply,f);
 }
 static void clunk(uint32_t fid){uint8_t b[4];struct hs_frame f;le32(b,fid);(void)rpc(120,b,4,121,&f);}
 static int mount_open(resmgr_context_t *ctp,io_open_t *msg,RESMGR_HANDLE_T *handle,void *extra){
