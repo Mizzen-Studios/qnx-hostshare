@@ -233,6 +233,7 @@ static int split_frontend(const struct hs_options *options, const struct adapter
 int mount_conformance(const char *path);
 int mount_checksum(const char *path);
 int mount_read_once(const char *path);
+int mount_same_fd(const char *path, const char *grant);
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "--conformance"))
     return mount_conformance(argv[2]);
@@ -240,6 +241,8 @@ int main(int argc, char **argv) {
     return mount_checksum(argv[2]);
   if (argc == 3 && !strcmp(argv[1], "--read-once"))
     return mount_read_once(argv[2]);
+  if (argc == 4 && !strcmp(argv[1], "--same-fd"))
+    return mount_same_fd(argv[2], argv[3]);
   struct hs_options options;
   if (hs_options_parse(argc, argv, &options)) {
     fprintf(stderr, "Invalid arguments/tag/mountpoint\n");
@@ -281,8 +284,8 @@ int main(int argc, char **argv) {
     if (sigprocmask(SIG_BLOCK, &worker_rotate_signals, NULL) ||
         hs_worker_open(&rpc_worker, isolate_rpc_factory))
       goto done;
-    printf("HOSTSHARE R2 scope=%s owner=%ld worker=%ld epoch=1\n",
-           HS_R2_SCOPE, (long)getpid(), (long)rpc_worker.worker);
+    printf("HOSTSHARE R2 scope=%s owner=%ld worker=%ld epoch=1 factory=%ld\n",
+           HS_R2_SCOPE, (long)getpid(), (long)rpc_worker.worker, (long)rpc_worker.factory);
   }
   if (options.split) {
     a.dma = mmap(NULL, SPLIT_DMA_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE,
@@ -562,6 +565,9 @@ int main(int argc, char **argv) {
 done:
   if (hs_worker_close(&rpc_worker))
     rc = 1;
+  else if (options.stable_worker && rpc_worker.worker > 1)
+    printf("HOSTSHARE R2 WORKERS_REAPED factory=%ld worker=%ld\n",
+           (long)rpc_worker.factory, (long)rpc_worker.worker);
   if (a.common && !a.split_backend) {
     a.common[20] = 0;
     __sync_synchronize();
@@ -610,15 +616,22 @@ done:
     ConnectDetach(a.connection);
   if (a.channel >= 0)
     ChannelDestroy(a.channel);
-  if (a.dma != MAP_FAILED)
-    munmap(a.dma, 16384);
+  if (a.dma != MAP_FAILED) {
+    if (munmap(a.dma, 16384) && options.stable_worker)
+      rc = 1;
+    else if (options.stable_worker)
+      puts("HOSTSHARE R2 DMA_UNMAPPED");
+  }
   for (int i = 0; i < 6; i++)
     if (maps[i])
       munmap(maps[i], maplen[i]);
   if (h && !a.privileges_reduced) {
     if (changed)
       pci_device_write_cmd(h, a.split_backend ? original & ~4 : original, NULL);
-    pci_device_detach(h);
+    if (pci_device_detach(h) != PCI_ERR_OK && options.stable_worker)
+      rc = 1;
+    else if (options.stable_worker)
+      puts("HOSTSHARE R2 PCI_DETACHED");
   }
   ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_NONE);
   if (ready[0] >= 0)

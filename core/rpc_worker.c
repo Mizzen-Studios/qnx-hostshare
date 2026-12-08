@@ -14,7 +14,7 @@ struct job {
   unsigned size;
   uint8_t request[HS_IPC_MAX];
 };
-struct answer { pid_t pid; int ok; };
+struct answer { pid_t pid; int ok; pid_t reaped; int signal; };
 
 static int io(int fd, void *data, size_t size, int writing, int idle) {
   uint8_t *p = data;
@@ -40,7 +40,7 @@ static void worker(int fd) {
   while (!io(fd, &j, sizeof j, 0, 1)) {
     struct hs_frame f;
     uint8_t reply;
-    struct answer a = {getpid(), !hs_ipc_decode_request(j.request, j.size,
+    struct answer a = {.pid=getpid(), .ok=!hs_ipc_decode_request(j.request, j.size,
                         j.generation, j.serial, &f, &reply)};
     if (io(fd, &a, sizeof a, 1, 0))
       break;
@@ -98,7 +98,7 @@ static void factory(int fd, int (*isolate)(void)) {
     _exit(1);
   int link;
   pid_t p = start(fd, &link);
-  struct answer a = {p, p > 0};
+  struct answer a = {.pid=p, .ok=p > 0};
   if (p <= 0)
     _exit(1);
   struct job j;
@@ -111,10 +111,10 @@ static void factory(int fd, int (*isolate)(void)) {
       p = start(fd, &link);
       if (p <= 0)
         _exit(1);
-      a = (struct answer){p, p != old};
+      a = (struct answer){.pid=p, .ok=p != old, .reaped=old, .signal=SIGKILL};
     } else if (io(link, &j, sizeof j, 1, 0) ||
                io(link, &a, sizeof a, 0, 0) || a.pid != p) {
-      a = (struct answer){p, 0};
+      a = (struct answer){.pid=p};
       (void)io(fd, &a, sizeof a, 1, 0);
       break;
     }
@@ -136,7 +136,7 @@ int hs_worker_open(struct hs_worker_link *l, int (*isolate)(void)) {
     close(pair[0]);
     return -1;
   }
-  *l = (struct hs_worker_link){pair[0], p, 0, 1};
+  *l = (struct hs_worker_link){.fd=pair[0], .factory=p, .epoch=1};
   struct answer a;
   if (io(l->fd, &a, sizeof a, 0, 0) || !a.ok || a.pid <= 1) {
     (void)hs_worker_close(l);
@@ -154,16 +154,19 @@ int hs_worker_validate(struct hs_worker_link *l, const uint8_t *p, size_t n,
     return -1;
   memcpy(j.request, p, n);
   return io(l->fd, &j, sizeof j, 1, 0) || io(l->fd, &a, sizeof a, 0, 0) ||
-         a.pid != l->worker || !a.ok ? -1 : 0;
+         a.pid != l->worker || !a.ok || a.reaped || a.signal ? -1 : 0;
 }
 
 int hs_worker_rotate(struct hs_worker_link *l) {
   struct job j = {0};
   struct answer a;
   if (l->fd < 0 || l->epoch == UINT64_MAX || io(l->fd, &j, sizeof j, 1, 0) ||
-      io(l->fd, &a, sizeof a, 0, 0) || !a.ok || a.pid <= 1 || a.pid == l->worker)
+      io(l->fd, &a, sizeof a, 0, 0) || !a.ok || a.pid <= 1 || a.pid == l->worker ||
+      a.reaped != l->worker || a.signal != SIGKILL)
     return -1;
   l->worker = a.pid;
+  l->last_reaped = a.reaped;
+  l->last_signal = a.signal;
   ++l->epoch;
   return 0;
 }

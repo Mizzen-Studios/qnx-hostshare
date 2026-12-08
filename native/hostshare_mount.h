@@ -465,7 +465,7 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
   int detached = resmgr_detach(dpp, attach_id, 0);
   dispatch_context_free(ctp);
   dispatch_destroy(dpp);
-  if (split_idle && detached < 0)
+  if ((split_idle || rpc_worker.epoch) && detached < 0)
     result = 1;
   if (!result)
     puts("HOSTSHARE MOUNT TERM_DETACHED");

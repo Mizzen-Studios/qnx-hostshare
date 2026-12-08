@@ -22,6 +22,7 @@ int main(void) {
     if (n != 21) {
       pid_t old = l.worker;
       assert(!hs_worker_rotate(&l) && l.worker != old);
+      assert(l.last_reaped == old && l.last_signal == SIGKILL);
     }
   }
   assert(!hs_worker_close(&l));

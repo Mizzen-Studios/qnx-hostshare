@@ -1,3 +1,6 @@
+#ifndef __QNXNTO__
+#define _POSIX_C_SOURCE 200809L
+#endif
 /* POSIX cksum (CRC + length), reads only through the normal filesystem API. */
 #include <stdio.h>
 #include <stdint.h>
@@ -16,7 +19,7 @@ int main(int argc,char **argv){return argc==2?mount_checksum(argv[1]):2;}
 #endif
 
 /* Observe actual POSIX read result after server death; never translate errno. */
-#ifndef CHECKSUM_STANDALONE
+#if !defined(CHECKSUM_STANDALONE) && !defined(SAME_FD_STANDALONE)
 #include <sys/neutrino.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -35,4 +38,83 @@ int mount_read_once(const char *path){
  printf("HOSTSHARE READ_ONCE RESULT n=%lld errno=%d EIO=%d elapsed_seconds=%.6f\n",(long long)n,saved,EIO,elapsed);
  close(fd);return n==-1&&saved==EIO?0:3;
 }
+#endif
+
+#include <fcntl.h>
+#include <unistd.h>
+#include <errno.h>
+#include <time.h>
+#include <sys/stat.h>
+
+static uint32_t finish_crc(uint32_t crc, uint64_t size) {
+  for (; size; size >>= 8)
+    crc = step(crc, (unsigned char)size);
+  return ~crc;
+}
+
+static int read_until(int fd, uint64_t *offset, uint64_t limit, uint32_t *crc) {
+  unsigned char buf[4096];
+  while (*offset < limit) {
+    size_t count = limit - *offset < sizeof buf ? (size_t)(limit - *offset) : sizeof buf;
+    ssize_t n = read(fd, buf, count);
+    if (n <= 0)
+      return -1;
+    for (ssize_t i = 0; i < n; ++i)
+      *crc = step(*crc, buf[i]);
+    *offset += (size_t)n;
+  }
+  return 0;
+}
+
+static int wait_grant(const char *grant) {
+  struct timespec start, now;
+  const struct timespec interval = {0, 20000000};
+  if (clock_gettime(CLOCK_MONOTONIC, &start))
+    return -1;
+  do {
+    struct stat st;
+    if (lstat(grant, &st) == 0)
+      return S_ISREG(st.st_mode) && !st.st_size ? 0 : -1;
+    if (errno != ENOENT)
+      return -1;
+    nanosleep(&interval, NULL);
+  } while (!clock_gettime(CLOCK_MONOTONIC, &now) && now.tv_sec - start.tv_sec < 45);
+  return -1;
+}
+
+int mount_same_fd(const char *path, const char *grant) {
+  const uint64_t boundary = 524293, total = 1048576;
+  uint64_t offset = 0;
+  uint32_t crc = 0;
+  struct stat st;
+  setvbuf(stdout, NULL, _IONBF, 0);
+  /* A stale grant must never let the reader bypass the boundary. */
+  if (lstat(grant, &st) == 0 || errno != ENOENT)
+    return 1;
+  int fd = open(path, O_RDONLY);
+  if (fd < 0)
+    return 1;
+  int rc = 1;
+  unsigned char eof;
+  if (read_until(fd, &offset, boundary, &crc) ||
+      lseek(fd, 0, SEEK_CUR) != (off_t)boundary)
+    goto done;
+  printf("HOSTSHARE SAME_FD PARK pid=%ld fd=%d offset=%" PRIu64 " crc=%" PRIu32 "\n",
+         (long)getpid(), fd, offset, finish_crc(crc, offset));
+  if (wait_grant(grant) || lseek(fd, 0, SEEK_CUR) != (off_t)boundary ||
+      read_until(fd, &offset, total, &crc) || read(fd, &eof, 1) != 0 ||
+      lseek(fd, 0, SEEK_CUR) != (off_t)total)
+    goto done;
+  printf("HOSTSHARE SAME_FD DONE pid=%ld fd=%d start=%" PRIu64
+         " offset=%" PRIu64 " crc=%" PRIu32 "\n",
+         (long)getpid(), fd, boundary, offset, finish_crc(crc, offset));
+  rc = 0;
+done:
+  if (close(fd))
+    rc = 1;
+  return rc;
+}
+
+#ifdef SAME_FD_STANDALONE
+int main(int argc, char **argv) { return argc == 3 ? mount_same_fd(argv[1], argv[2]) : 2; }
 #endif

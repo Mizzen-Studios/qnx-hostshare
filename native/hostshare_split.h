@@ -119,9 +119,12 @@ static int split_backend_loop(struct adapter *a) {
           peer.fenced = 1;
           puts("HOSTSHARE R2 FENCED");
         } else {
-          printf("HOSTSHARE R2 scope=%s owner=%ld old=%ld worker=%ld epoch=%llu serial=%llu avail=%u used=%u\n",
+          printf("HOSTSHARE R2 scope=%s owner=%ld old=%ld worker=%ld epoch=%llu generation=%llu serial=%llu factory=%ld reaped=%ld signal=%d submitted=%u avail=%u used=%u consumed=%u\n",
                  HS_R2_SCOPE, (long)getpid(), (long)old, (long)rpc_worker.worker,
-                 (unsigned long long)rpc_worker.epoch, (unsigned long long)peer.serial, avail, used);
+                 (unsigned long long)rpc_worker.epoch, (unsigned long long)peer.generation,
+                 (unsigned long long)peer.serial, (long)rpc_worker.factory,
+                 (long)rpc_worker.last_reaped, rpc_worker.last_signal,
+                 (unsigned)a->avail, (unsigned)avail, (unsigned)used, (unsigned)a->used);
         }
       } else if (errno != EAGAIN && errno != EINTR) {
         peer.fenced = 1;
