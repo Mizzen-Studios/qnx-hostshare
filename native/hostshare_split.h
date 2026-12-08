@@ -4,13 +4,24 @@
 
 struct split_link {
   int channel, coid, shutdown_rcvid;
-  pid_t frontend;
+  pid_t frontend, backend;
+  int loss_logged;
   struct hs_frontend state;
   uint8_t reply[HS_IPC_MAX];
 };
 static struct split_link split = {.channel = -1, .coid = -1, .shutdown_rcvid = -1};
 
+/* The R1 topology has the backend as parent. Parent change is sufficient
+ * to stop use of this endpoint but cannot authorize restart or DMA release. */
+static int split_backend_present(void) {
+  return split.backend > 0 && getppid() == split.backend;
+}
+
 static int split_send(const void *request, size_t size, void *reply, size_t capacity) {
+  if (!split_backend_present()) {
+    errno = ESRCH;
+    return -1;
+  }
   uint64_t timeout = UINT64_C(5000000000);
   if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &timeout, NULL) < 0)
     return -1;
@@ -21,8 +32,16 @@ static enum hs_ipc_result split_call(void *ctx, const uint8_t *request, size_t s
                                     uint8_t *reply, size_t *capacity) {
   (void)ctx;
   int n = split_send(request, size, reply, *capacity);
-  if (n <= 0 || (size_t)n > *capacity)
-    return HS_IPC_UNCERTAIN; /* MsgSend errno is not proof of process death or reset. */
+  if (n <= 0 || (size_t)n > *capacity) {
+    int error = n < 0 ? errno : EPROTO;
+    if (!split.loss_logged) {
+      split.loss_logged = 1;
+      printf("HOSTSHARE SPLIT_LINK_FENCED backend=%ld generation=%llu parent_changed=%d errno=%d\n",
+             (long)split.backend, (unsigned long long)split.state.generation,
+             !split_backend_present(), error);
+    }
+    return HS_IPC_UNCERTAIN; /* Only a supervisor's reap could authorize recovery. */
+  }
   *capacity = (size_t)n;
   return HS_IPC_OK;
 }

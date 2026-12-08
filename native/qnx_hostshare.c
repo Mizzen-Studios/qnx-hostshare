@@ -116,8 +116,27 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
 #include "hostshare_split.h"
 #include "hostshare_mount.h"
 
+/* Full reset with explicit queue-0 readback, before touching ring memory.
+ * This is a device-side gate; it cannot prove old process or IRQ ownership. */
+static int split_reset_queue(struct adapter *a) {
+  a->common[20] = 0;
+  __sync_synchronize();
+  for (int i = 0; i <= 100; ++i) {
+    if (!a->common[20]) {
+      w16(a->common + 22, 0);
+      __sync_synchronize();
+      if (!a->common[20] && !r16(a->common + 28))
+        return 0;
+    }
+    if (i < 100)
+      usleep(1000);
+  }
+  return -1;
+}
+
 static int split_frontend(const struct hs_options *options, const struct adapter *a,
                           pid_t backend, int ready) {
+  split.backend = backend;
   char token;
   ssize_t n;
   do {
@@ -149,7 +168,7 @@ static int split_frontend(const struct hs_options *options, const struct adapter
           physical == a->physical && contiguous >= 16384 &&
           !mprotect(a->dma, 16384, PROT_READ) &&
           !split_rpc(100, HS_NOTAG, version, sizeof version, 101, &f) &&
-          get32(f.body) == HS_IPC_MSIZE &&
+          f.body_length == sizeof version && !memcmp(f.body, version, sizeof version) &&
           !split_rpc(104, 1, attach, sizeof attach, 105, &f)) {
         puts("HOSTSHARE SPLIT_DMA matching_contiguous_extent=16384");
         printf("HOSTSHARE SPLIT_FRONTEND pid=%ld backend=%ld generation=1\n",
@@ -299,11 +318,22 @@ int main(int argc, char **argv) {
             (unsigned)taglen);
     goto done;
   }
-  a.common[20] = 0;
-  for (int i = 0; a.common[20] && i < 100; i++)
-    usleep(1000);
-  if (a.common[20])
-    goto done;
+  if (a.split_backend) {
+    if (split_reset_queue(&a) ||
+        pci_device_read_cmd(bdf, &original) != PCI_ERR_OK)
+      goto done;
+    changed = 1;
+    if (pci_device_write_cmd(h, original & ~4, &current) != PCI_ERR_OK || (current & 4) ||
+        pci_device_read_cmd(bdf, &current) != PCI_ERR_OK || (current & 4))
+      goto done;
+    puts("HOSTSHARE SPLIT_INIT_FENCE status=0 queue_enable=0 bus_master=0");
+  } else {
+    a.common[20] = 0;
+    for (int i = 0; a.common[20] && i < 100; i++)
+      usleep(1000);
+    if (a.common[20])
+      goto done;
+  }
   a.common[20] = 1;
   a.common[20] = 3;
   w32(a.common, 0);
@@ -338,10 +368,10 @@ int main(int argc, char **argv) {
   if (no + 2 > regions[1].length || no % 2)
     goto done;
   a.doorbell = (volatile uint16_t *)(a.notify + no);
-  if (pci_device_read_cmd(bdf, &original) != PCI_ERR_OK)
+  if (!changed && pci_device_read_cmd(bdf, &original) != PCI_ERR_OK)
     goto done;
   changed = 1;
-  if (pci_device_write_cmd(h, original | 2, &current) != PCI_ERR_OK || !(current & 2))
+  if (pci_device_write_cmd(h, (a.split_backend ? original & ~4 : original) | 2, &current) != PCI_ERR_OK || !(current & 2))
     goto done;
   if (options.msix) {
     int_t idx = pci_device_find_capid(bdf, CAPID_MSIX);
@@ -450,14 +480,12 @@ int main(int argc, char **argv) {
     goto done;
   rc = 0;
 done:
-  if (a.common) {
+  if (a.common && !a.split_backend) {
     a.common[20] = 0;
     __sync_synchronize();
   }
   if (a.split_backend && a.common) {
-    for (int i = 0; (a.common[20] || r16(a.common + 28)) && i < 100; ++i)
-      usleep(1000);
-    if (a.common[20] || r16(a.common + 28)) {
+    if (split_reset_queue(&a)) {
       puts("HOSTSHARE SPLIT_RESET_UNCONFIRMED retain DMA until VM stop");
       for (;;)
         pause();

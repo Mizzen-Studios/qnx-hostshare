@@ -27,30 +27,25 @@ Require TERM detach and process/path cleanup; retain sanitized failed receipts.
 
 ## Host implementation checkpoint
 
-`core/backend_ipc.[ch]` implements the depth-one message envelope and regular-file
-read controller. The receiver checks message size, generation, serial, 9P
-tag/type and read-only request shape. No DMA address crosses the envelope.
-The controller commits bytes and offset only after validating the reply. It
-allows one retry after confirmed worker death and a successful platform
-restart callback; ambiguous loss, unproved reset and stale replies fence
-the controller. Reopen must return the original qid.path; this is an object
-identity check, not a snapshot of mutable file contents.
+The depth-one controller in `core/backend_ipc.[ch]` distinguishes a
+pre-send observation from loss of an issued request. A transport or liveness
+error does not establish an authoritative reap. Following a reap the controller
+fences the link, requires a separate quiescence gate, then requires a staged
+replacement with VERSION/ATTACH complete. Only then does it publish the new
+generation and negotiated IPC serial. It reopens regular files by path, checks
+qid.path, and copies bytes and advances offset only after validating a matching
+reply. This checks object identity, not a snapshot of mutable file contents.
+There is at most one transition per read. Mid-RPC replay is opt-in and only
+enabled by the host test fixture.
 
-`make host-check` exercises the controller over Unix seqpacket IPC with
-forked workers. It kills and reaps 20 workers after receipt and before reply,
-reconstructs 1 MiB byte-for-byte, and verifies the no-proof, ambiguous loss,
-stale generation/serial/tag, and changed-object cases. The host callbacks
-supply synthetic reset and reopen results. These tests do not use QNX,
-MsgSend, PCI, interrupts, or DMA.
-
-Native integration is not enabled. Before R1 runtime, wire a private
-credential-restricted MsgSend channel, resource-manager OCB generation,
-VERSION/ATTACH and rewalk/lopen, and frontend-retained DMA ownership. Pin
-the executable/source and define the reset readback, bus mastering, IRQ
-teardown and process reaping checks. An unavailable proof must keep the
-queue fenced: do not clear, reuse, or release DMA on the strength of an
-IPC error or a worker announcement. If safe ownership cannot be established,
-do not run the mid-RPC kill gate.
+`make host-check` uses Unix seqpacket IPC and forked workers. It kills and
+reaps 20 workers after request receipt, negotiates VERSION/ATTACH, rewalks and
+reopens over the replacement wire session, and reconstructs 1 MiB byte-for-byte.
+It also exercises a pre-send death with mid-RPC replay disabled, disabled
+in-flight replay, failed reset/attach, invalid attach serial, exhausted epoch,
+second death, ambiguous transport loss, stale epoch/serial/tag, and changed
+object identity. The quiescence callback is synthetic. These are not QNX,
+MsgSend, PCI, IRQ, or DMA tests.
 
 ## Native split candidate and R1 admission gate
 
@@ -67,13 +62,13 @@ only after reset readback, bus-master disable, and IRQ detach. Without
 acknowledgment the frontend parks to retain its mapping. This does not
 protect against simultaneous loss of both owners.
 
-The candidate wires VERSION/ATTACH and regular-file reopen, but deliberately
-does **not** classify MsgSend failure as confirmed worker death or register a
-restart callback. Generation remains 1. No native source was built or run at
-this checkpoint. Respawn requires a surviving privileged supervisor that
-keeps DMA pinned, reaps the old backend, verifies exclusive PCI reacquisition
-and reset before reuse, and publishes a new connection/generation only after
-VERSION/ATTACH. Do not promote this candidate as a recovery demo.
+The original R1 candidate wired VERSION/ATTACH and regular-file reopen,
+without native respawn. The current source also refuses sends after a detected
+parent change and fences on the first lost/malformed transport result. Neither
+condition is authoritative reaping. The QNX path has no registered probe,
+quiescence or attach callbacks, and does not retry a lost RPC. The split adapter
+now requires status and queue-0 reset readback plus bus mastering off before
+initial queue writes. This is source hardening, not restart proof.
 
 R1 requires explicit coordinator admission. Pin source, SDK provenance, ELF,
 guest/IFS, and read-only corpus hashes. Use the existing licensed SDK and
@@ -86,3 +81,46 @@ queue disabled, bus master disabled and both PIDs gone. No kill campaign in
 this candidate's R1. Stop at the first failed or missing gate; record a
 sanitized receipt even on failure, and stop/reap the guest before releasing
 the lease. No attempt budget is implied by this plan.
+
+
+## R2 admission plan — blocked, do not launch this source
+
+The [R1 target receipt](acceptance/hostshare-r1-20261208/target-pass.json) is
+for `a8043d4`: it proved normal split operation and TERM cleanup, not death,
+replacement, or replay. The changes above have not been built or booted on QNX.
+
+1. Before asking for the serial lease, implement and review a surviving
+   privileged supervisor that owns the exact worker child and holds the DMA
+   allocation continuously, independently of either frontend or worker. Reap
+   the expected child, restrict the replacement control channel to the
+   intended peers, verify the same PCI device and DMA physical extent, and
+   prove exclusive PCI reacquisition and old IRQ cleanup. Verify reset/queue
+   readback and bus mastering off before clearing the ring. Publish only after
+   VERSION/ATTACH; never let a worker announcement authorize DMA reuse or
+   release. If ownership or any readback is unproved, keep the mapping pinned
+   and fail closed. No retry loop; no simultaneous-owner-loss claim.
+2. Gate the exact source/ELF, licensed SDK, stock guest/IFS, read-only corpus
+   and host CI; record hashes and obtain coordinator approval after CANopy
+   releases the exclusive slot (serialized, 2 GiB overall, SDK guest at most
+   1 GiB). Baseline the R1 checks on that exact candidate before recovery.
+   Keep in-flight replay disabled. First exercise a controlled between-RPC
+   backend SIGKILL with the same open client FD: verify unchanged frontend
+   PID, reap, same DMA mapping, ordered reset/IRQ/PCI and new worker PID/epoch,
+   VERSION/ATTACH, rewalk/lopen identity, correct next offset and bytes.
+   If a verified idle boundary is missing, stop instead of treating a timed
+   kill as idle. Verify fail-closed behavior separately on a rejected proof.
+3. Only if native quiescence and replacement safety are proven and the
+   coordinator explicitly admits a candidate with in-flight replay enabled,
+   run the full randomized 50–500 ms gate. Save the seed, monotonic times,
+   frontend/worker identities and per-generation serial/operation/offset.
+   Require at least 20 backend kills and 20 confirmed PID/epoch changes, at
+   least five proven between descriptor publication and completion, no
+   client read errors, matching independent 1 MiB checksums and conformance.
+   Correlate submit/used timestamps with kill evidence; the pre-submit
+   RPC_INFLIGHT marker or a missing completion log alone is not proof. If only
+   between-RPC recovery is proven, label it as such, not an R2 full pass.
+4. Measure frontend-death errno in a separate case without conflating it
+   with backend death. For normal TERM require path disappearance, reset,
+   queue and bus master disabled, IRQ detached, and all processes reaped.
+   Stop at the first failed or missing gate, preserve sanitized receipts for
+   passes and failures, and stop/reap the guest before releasing the lease.
