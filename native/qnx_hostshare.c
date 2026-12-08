@@ -14,142 +14,392 @@
 #include <unistd.h>
 #include <errno.h>
 struct adapter {
- volatile uint8_t *common,*isr,*notify; uint32_t multiplier;
- uint8_t *dma; off_t physical; int channel,connection,interrupt,irq; int msix,privileges_reduced;
- uint16_t avail,used;volatile uint16_t *doorbell;
+  volatile uint8_t *common, *isr, *notify;
+  uint32_t multiplier;
+  uint8_t *dma;
+  off_t physical;
+  int channel, connection, interrupt, irq;
+  int msix, privileges_reduced;
+  uint16_t avail, used;
+  volatile uint16_t *doorbell;
 };
-static uint16_t r16(volatile uint8_t *p){return *(volatile uint16_t *)p;}
-static uint32_t r32(volatile uint8_t *p){return *(volatile uint32_t *)p;}
-static void w16(volatile uint8_t *p,uint16_t n){*(volatile uint16_t *)p=n;}
-static void w32(volatile uint8_t *p,uint32_t n){*(volatile uint32_t *)p=n;}
-static void w64(volatile uint8_t *p,uint64_t n){*(volatile uint64_t *)p=n;}
-static void le32(uint8_t *p,uint32_t n){for(int i=0;i<4;i++)p[i]=(uint8_t)(n>>(i*8));}
-static uint32_t get32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
-static int exchange(struct adapter *a,uint8_t type,uint16_t tag,const uint8_t *body,size_t len,uint8_t reply,struct hs_frame *frame){
- uint8_t *tx=a->dma+8192,*rx=a->dma+12288;size_t n;struct hs_desc *d=(struct hs_desc *)a->dma;struct _pulse pulse;
- if(hs_9p_encode(tx,4096,4096,type,tag,body,len,&n))return EIO;
- memset(rx,0,4096);d[0]=(struct hs_desc){(uint64_t)a->physical+8192,(uint32_t)n,1,1};d[1]=(struct hs_desc){(uint64_t)a->physical+12288,4096,2,0};
- w16(a->dma+128+4+2*(a->avail%8),0);__sync_synchronize();a->avail++;w16(a->dma+130,a->avail);__sync_synchronize();*a->doorbell=0;
- struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);
- uint64_t deadline=(uint64_t)now.tv_sec*1000000000+now.tv_nsec+UINT64_C(3000000000);
- unsigned shared_pulses=0;uint32_t id,count;
- for(;;){
-  clock_gettime(CLOCK_MONOTONIC,&now);uint64_t current=(uint64_t)now.tv_sec*1000000000+now.tv_nsec;
-  if(current>=deadline){fprintf(stderr,"IRQ deadline shared=%u\n",shared_pulses);return EIO;}
-  uint64_t timeout=deadline-current;
-  if(TimerTimeout(CLOCK_MONOTONIC,_NTO_TIMEOUT_RECEIVE,NULL,&timeout,NULL)<0)return EIO;
-  if(MsgReceivePulse(a->channel,&pulse,sizeof pulse,NULL)<0){perror("IRQ pulse wait");return EIO;}
-  uint16_t used=r16(a->dma+4098);__sync_synchronize();uint8_t isr=*a->isr;
-  if(InterruptUnmask(a->irq,a->interrupt)<0){perror("InterruptUnmask");return EIO;}
-  if(pulse.code!=_PULSE_CODE_MINAVAIL+1)return EIO;
-  if(used==a->used){shared_pulses++;continue;}
-  if(used!=(uint16_t)(a->used+1)){fprintf(stderr,"IRQ/used mismatch isr=%u used=%u\n",isr,used);return EIO;}
-  if(!a->msix && !(isr&1))printf("HOSTSHARE ISR_HINT_ZERO used=%u\n",used);
-  size_t entry=4100+8*(a->used%8);id=r32(a->dma+entry);count=r32(a->dma+entry+4);a->used++;break;
- }
- if(shared_pulses)printf("HOSTSHARE SHARED_PULSES ignored=%u\n",shared_pulses);
- if(id!=0||count<7||count>4096||hs_9p_decode(rx,count,4096,tag,reply,frame))return EIO;
- if(frame->kind==7){fprintf(stderr,"9P remote errno=%u\n",get32(frame->body));return hs_9p_errno(get32(frame->body));}
- printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n",type,frame->kind,count);return 0;
+static uint16_t r16(volatile uint8_t *p) { return *(volatile uint16_t *)p; }
+static uint32_t r32(volatile uint8_t *p) { return *(volatile uint32_t *)p; }
+static void w16(volatile uint8_t *p, uint16_t n) { *(volatile uint16_t *)p = n; }
+static void w32(volatile uint8_t *p, uint32_t n) { *(volatile uint32_t *)p = n; }
+static void w64(volatile uint8_t *p, uint64_t n) { *(volatile uint64_t *)p = n; }
+static void le32(uint8_t *p, uint32_t n) {
+  for (int i = 0; i < 4; i++)
+    p[i] = (uint8_t)(n >> (i * 8));
+}
+static uint32_t get32(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t *body, size_t len,
+                    uint8_t reply, struct hs_frame *frame) {
+  uint8_t *tx = a->dma + 8192, *rx = a->dma + 12288;
+  size_t n;
+  struct hs_desc *d = (struct hs_desc *)a->dma;
+  struct _pulse pulse;
+  if (hs_9p_encode(tx, 4096, 4096, type, tag, body, len, &n))
+    return EIO;
+  memset(rx, 0, 4096);
+  d[0] = (struct hs_desc){(uint64_t)a->physical + 8192, (uint32_t)n, 1, 1};
+  d[1] = (struct hs_desc){(uint64_t)a->physical + 12288, 4096, 2, 0};
+  w16(a->dma + 128 + 4 + 2 * (a->avail % 8), 0);
+  __sync_synchronize();
+  a->avail++;
+  w16(a->dma + 130, a->avail);
+  __sync_synchronize();
+  *a->doorbell = 0;
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  uint64_t deadline = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec + UINT64_C(3000000000);
+  unsigned shared_pulses = 0;
+  uint32_t id, count;
+  for (;;) {
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t current = (uint64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+    if (current >= deadline) {
+      fprintf(stderr, "IRQ deadline shared=%u\n", shared_pulses);
+      return EIO;
+    }
+    uint64_t timeout = deadline - current;
+    if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
+      return EIO;
+    if (MsgReceivePulse(a->channel, &pulse, sizeof pulse, NULL) < 0) {
+      perror("IRQ pulse wait");
+      return EIO;
+    }
+    uint16_t used = r16(a->dma + 4098);
+    __sync_synchronize();
+    uint8_t isr = *a->isr;
+    if (InterruptUnmask(a->irq, a->interrupt) < 0) {
+      perror("InterruptUnmask");
+      return EIO;
+    }
+    if (pulse.code != _PULSE_CODE_MINAVAIL + 1)
+      return EIO;
+    if (used == a->used) {
+      shared_pulses++;
+      continue;
+    }
+    if (used != (uint16_t)(a->used + 1)) {
+      fprintf(stderr, "IRQ/used mismatch isr=%u used=%u\n", isr, used);
+      return EIO;
+    }
+    if (!a->msix && !(isr & 1))
+      printf("HOSTSHARE ISR_HINT_ZERO used=%u\n", used);
+    size_t entry = 4100 + 8 * (a->used % 8);
+    id = r32(a->dma + entry);
+    count = r32(a->dma + entry + 4);
+    a->used++;
+    break;
+  }
+  if (shared_pulses)
+    printf("HOSTSHARE SHARED_PULSES ignored=%u\n", shared_pulses);
+  if (id != 0 || count < 7 || count > 4096 || hs_9p_decode(rx, count, 4096, tag, reply, frame))
+    return EIO;
+  if (frame->kind == 7) {
+    fprintf(stderr, "9P remote errno=%u\n", get32(frame->body));
+    return hs_9p_errno(get32(frame->body));
+  }
+  printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n", type, frame->kind, count);
+  return 0;
 }
 #include "hostshare_mount.h"
 
 int mount_conformance(const char *path);
 int mount_checksum(const char *path);
 int mount_read_once(const char *path);
-int main(int argc,char **argv){
- if(argc==3 && !strcmp(argv[1],"--conformance"))return mount_conformance(argv[2]);
- if(argc==3 && !strcmp(argv[1],"--checksum"))return mount_checksum(argv[2]);
- if(argc==3 && !strcmp(argv[1],"--read-once"))return mount_read_once(argv[2]);
- struct hs_options options;
- if(hs_options_parse(argc,argv,&options)){fprintf(stderr,"Invalid arguments/tag/mountpoint\n");return 2;}
- setvbuf(stdout,NULL,_IONBF,0);
- if(options.mount){puts("HOSTSHARE MOUNT_PREFLIGHT BEGIN");if(mountpoint_available(options.mountpoint))return 2;puts("HOSTSHARE MOUNT_PREFLIGHT PASS");}
- struct adapter a={.dma=MAP_FAILED,.channel=-1,.connection=-1,.interrupt=-1,.irq=-1};
- pci_ba_t bars[6]={{0}};int_t nb=6;uint8_t config[256],body[256];uint64_t sizes[6]={0};void *maps[6]={0};size_t maplen[6]={0};struct hs_region regions[4];struct hs_frame frame;
- pci_err_t error=PCI_ERR_OK;pci_devhdl_t h=NULL;pci_cap_t mcap=NULL;int menabled=0;pci_cmd_t original=0,current=0;int changed=0,rc=1;size_t contiguous=0;uint64_t selected;uint16_t taglen;const uint8_t *tag;
- puts("HOSTSHARE NATIVE BEGIN");
- if(ThreadCtl(_NTO_TCTL_IO_LEVEL,(void *)(uintptr_t)_NTO_IO_LEVEL_1)<0){perror("IO_LEVEL");return 1;}
- pci_bdf_t bdf=pci_device_find(0,0x1af4,0x1049,PCI_CCODE_ANY);
- if(bdf==PCI_BDF_NONE)bdf=pci_device_find(0,0x1af4,0x1009,PCI_CCODE_ANY);
- if(bdf==PCI_BDF_NONE){fprintf(stderr,"HOSTSHARE virtio-9p PCI device not found; check QEMU readonly export wiring\n");goto done;}
- h=pci_device_attach(bdf,pci_attachFlags_e_EXCLUSIVE,&error);if(!h){fprintf(stderr,"HOSTSHARE virtio-9p PCI attach failed: %s\n",pci_strerror(error));goto done;}
- if((error=pci_device_read_ba(h,&nb,bars,pci_reqType_e_UNSPECIFIED))!=PCI_ERR_OK||nb<0||nb>6)goto done;
- for(int i=0;i<256;i++)if(pci_device_cfg_rd8(bdf,(unsigned)i,&config[i])!=PCI_ERR_OK)goto done;
- for(int i=0;i<nb;i++)if(bars[i].bar_num<6&&bars[i].type==pci_asType_e_MEM)sizes[bars[i].bar_num]=bars[i].size;
- if(hs_caps(config,sizes,regions)){puts("HOSTSHARE modern caps rejected");goto done;}
- for(int k=0;k<4;k++){
-  unsigned bar=regions[k].bar;
-  if(maps[bar])continue;
-  for(int i=0;i<nb;i++)if(bars[i].bar_num==(int_t)bar){
-   if(bars[i].size>16777216)goto done;
-   maplen[bar]=(size_t)bars[i].size;maps[bar]=mmap_device_memory(NULL,maplen[bar],PROT_READ|PROT_WRITE|PROT_NOCACHE,0,bars[i].addr);
-   if(maps[bar]==MAP_FAILED){maps[bar]=NULL;perror("BAR mmap");goto done;}
+int main(int argc, char **argv) {
+  if (argc == 3 && !strcmp(argv[1], "--conformance"))
+    return mount_conformance(argv[2]);
+  if (argc == 3 && !strcmp(argv[1], "--checksum"))
+    return mount_checksum(argv[2]);
+  if (argc == 3 && !strcmp(argv[1], "--read-once"))
+    return mount_read_once(argv[2]);
+  struct hs_options options;
+  if (hs_options_parse(argc, argv, &options)) {
+    fprintf(stderr, "Invalid arguments/tag/mountpoint\n");
+    return 2;
   }
-  if(!maps[bar])goto done;
- }
- a.common=(volatile uint8_t *)maps[regions[0].bar]+regions[0].offset;
- a.notify=(volatile uint8_t *)maps[regions[1].bar]+regions[1].offset;a.multiplier=regions[1].multiplier;
- a.isr=(volatile uint8_t *)maps[regions[2].bar]+regions[2].offset;
- volatile uint8_t *device=(volatile uint8_t *)maps[regions[3].bar]+regions[3].offset;
- uint8_t device_config[257]={0};size_t dn=regions[3].length<sizeof device_config?regions[3].length:sizeof device_config;
- for(size_t i=0;i<dn;i++)device_config[i]=device[i];
- if(hs_mount_tag(device_config,dn,&tag,&taglen)){fprintf(stderr,"HOSTSHARE malformed virtio-9p device tag\n");goto done;}
- if(taglen!=strlen(options.tag)||memcmp(tag,options.tag,taglen)){fprintf(stderr,"HOSTSHARE mount tag mismatch: expected %s (device tag length %u)\n",options.tag,(unsigned)taglen);goto done;}
- a.common[20]=0;for(int i=0;a.common[20]&&i<100;i++)usleep(1000);if(a.common[20])goto done;
- a.common[20]=1;a.common[20]=3;w32(a.common,0);uint64_t offered=r32(a.common+4);w32(a.common,1);offered|=(uint64_t)r32(a.common+4)<<32;
- if(hs_features(offered,&selected))goto done;
- w32(a.common+8,0);w32(a.common+12,(uint32_t)selected);w32(a.common+8,1);w32(a.common+12,(uint32_t)(selected>>32));a.common[20]=11;
- if(!(a.common[20]&8))goto done;
- w16(a.common+22,0);if(r16(a.common+24)<8||r16(a.common+28))goto done;w16(a.common+24,8);
- a.dma=mmap(NULL,16384,PROT_READ|PROT_WRITE|PROT_NOCACHE,MAP_PRIVATE|MAP_ANON|MAP_PHYS,NOFD,0);
- if(a.dma==MAP_FAILED||mem_offset(a.dma,NOFD,16384,&a.physical,&contiguous)<0||a.physical<0||contiguous<16384)goto done;
- memset(a.dma,0,16384);w64(a.common+32,(uint64_t)a.physical);w64(a.common+40,(uint64_t)a.physical+128);w64(a.common+48,(uint64_t)a.physical+4096);
- uint64_t no=(uint64_t)r16(a.common+30)*a.multiplier;if(no+2>regions[1].length||no%2)goto done;a.doorbell=(volatile uint16_t *)(a.notify+no);
- if(pci_device_read_cmd(bdf,&original)!=PCI_ERR_OK)goto done;changed=1;
- if(pci_device_write_cmd(h,original|2,&current)!=PCI_ERR_OK||!(current&2))goto done;
- if(options.msix){
-  int_t idx=pci_device_find_capid(bdf,CAPID_MSIX);
-  if(idx<0){puts("HOSTSHARE MSIX absent");goto done;}
-  if((error=pci_device_read_cap(bdf,&mcap,idx))!=PCI_ERR_OK)goto done;
-  if((error=cap_msix_set_nirq(h,mcap,1))!=PCI_ERR_OK){puts("HOSTSHARE MSIX set_nirq FAIL");goto done;}
-  if((error=pci_device_cfg_cap_enable(h,pci_reqType_e_UNSPECIFIED,mcap))!=PCI_ERR_OK){puts("HOSTSHARE MSIX cap_enable FAIL");goto done;}
-  menabled=1;a.msix=1;w16(a.common+26,0);if(r16(a.common+26)!=0){puts("HOSTSHARE MSIX queue vector rejected");goto done;}
- }
- pci_irq_t irq=-1;int_t ni=1;if(pci_device_read_irq(h,&ni,&irq)!=PCI_ERR_OK||ni!=1||irq<0)goto done;printf("HOSTSHARE IRQ api=%d config=%u\n",irq,config[0x3c]); if(options.pci_line)irq=config[0x3c]; a.irq=irq;
- a.channel=ChannelCreate(0);if(a.channel<0)goto done;a.connection=ConnectAttach(0,0,a.channel,_NTO_SIDE_CHANNEL,0);if(a.connection<0)goto done;
- struct sigevent ev;SIGEV_PULSE_INIT(&ev,a.connection,10,_PULSE_CODE_MINAVAIL+1,0);
- a.interrupt=InterruptAttachEvent(irq,&ev,_NTO_INTR_FLAGS_TRK_MSK);if(a.interrupt<0){perror("InterruptAttachEvent");goto done;}
- if(pci_device_write_cmd(h,(original|6)&~0x400,&current)!=PCI_ERR_OK||(current&6)!=6)goto done;
- w16(a.common+28,1);a.common[20]=15;__sync_synchronize();printf("HOSTSHARE F1 READY tag=%s features=%llx irq=%d dma=%llx\n",options.tag,(unsigned long long)selected,irq,(unsigned long long)a.physical);
- memset(body,0,sizeof body);le32(body,4096);body[4]=8;memcpy(body+6,"9P2000.L",8);
- if(exchange(&a,100,HS_NOTAG,body,14,101,&frame)||get32(frame.body)!=4096)goto done;
- memset(body,0,sizeof body);le32(body,1);le32(body+4,HS_NOFID);body[8]=4;memcpy(body+10,"root",4); /* uname, empty aname, n_uname0 */
- if(exchange(&a,104,1,body,20,105,&frame))goto done;
- if(options.mount){mount_pause_read=options.pause;rc=serve_mount(&a,options.drop,options.mountpoint);goto done;}
- memset(body,0,sizeof body);le32(body,1);le32(body+4,2);body[8]=1;body[10]=9;memcpy(body+12,"hello.txt",9);
- if(exchange(&a,110,2,body,21,111,&frame)||frame.body_length!=15||frame.body[0]!=1)goto done;
- memset(body,0,sizeof body);le32(body,2);if(exchange(&a,12,3,body,8,13,&frame))goto done;
- memset(body,0,sizeof body);le32(body,2);le32(body+12,256);if(exchange(&a,116,4,body,16,117,&frame))goto done;
- const char expected[]="HostShare F0 public synthetic test only.\n";
- if(get32(frame.body)!=sizeof expected-1||memcmp(frame.body+4,expected,sizeof expected-1))goto done;
- puts("HOSTSHARE F2 READONLY BYTE_EXACT PASS");
- le32(body,2);if(exchange(&a,120,5,body,4,121,&frame))goto done;le32(body,1);if(exchange(&a,120,6,body,4,121,&frame))goto done;rc=0;
+  setvbuf(stdout, NULL, _IONBF, 0);
+  if (options.mount) {
+    puts("HOSTSHARE MOUNT_PREFLIGHT BEGIN");
+    if (mountpoint_available(options.mountpoint))
+      return 2;
+    puts("HOSTSHARE MOUNT_PREFLIGHT PASS");
+  }
+  struct adapter a = {.dma = MAP_FAILED, .channel = -1, .connection = -1, .interrupt = -1, .irq = -1};
+  pci_ba_t bars[6] = {{0}};
+  int_t nb = 6;
+  uint8_t config[256], body[256];
+  uint64_t sizes[6] = {0};
+  void *maps[6] = {0};
+  size_t maplen[6] = {0};
+  struct hs_region regions[4];
+  struct hs_frame frame;
+  pci_err_t error = PCI_ERR_OK;
+  pci_devhdl_t h = NULL;
+  pci_cap_t mcap = NULL;
+  int menabled = 0;
+  pci_cmd_t original = 0, current = 0;
+  int changed = 0, rc = 1;
+  size_t contiguous = 0;
+  uint64_t selected;
+  uint16_t taglen;
+  const uint8_t *tag;
+  puts("HOSTSHARE NATIVE BEGIN");
+  if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_1) < 0) {
+    perror("IO_LEVEL");
+    return 1;
+  }
+  pci_bdf_t bdf = pci_device_find(0, 0x1af4, 0x1049, PCI_CCODE_ANY);
+  if (bdf == PCI_BDF_NONE)
+    bdf = pci_device_find(0, 0x1af4, 0x1009, PCI_CCODE_ANY);
+  if (bdf == PCI_BDF_NONE) {
+    fprintf(stderr, "HOSTSHARE virtio-9p PCI device not found; check QEMU readonly export wiring\n");
+    goto done;
+  }
+  h = pci_device_attach(bdf, pci_attachFlags_e_EXCLUSIVE, &error);
+  if (!h) {
+    fprintf(stderr, "HOSTSHARE virtio-9p PCI attach failed: %s\n", pci_strerror(error));
+    goto done;
+  }
+  if ((error = pci_device_read_ba(h, &nb, bars, pci_reqType_e_UNSPECIFIED)) != PCI_ERR_OK || nb < 0 || nb > 6)
+    goto done;
+  for (int i = 0; i < 256; i++)
+    if (pci_device_cfg_rd8(bdf, (unsigned)i, &config[i]) != PCI_ERR_OK)
+      goto done;
+  for (int i = 0; i < nb; i++)
+    if (bars[i].bar_num < 6 && bars[i].type == pci_asType_e_MEM)
+      sizes[bars[i].bar_num] = bars[i].size;
+  if (hs_caps(config, sizes, regions)) {
+    puts("HOSTSHARE modern caps rejected");
+    goto done;
+  }
+  for (int k = 0; k < 4; k++) {
+    unsigned bar = regions[k].bar;
+    if (maps[bar])
+      continue;
+    for (int i = 0; i < nb; i++)
+      if (bars[i].bar_num == (int_t)bar) {
+        if (bars[i].size > 16777216)
+          goto done;
+        maplen[bar] = (size_t)bars[i].size;
+        maps[bar] =
+            mmap_device_memory(NULL, maplen[bar], PROT_READ | PROT_WRITE | PROT_NOCACHE, 0, bars[i].addr);
+        if (maps[bar] == MAP_FAILED) {
+          maps[bar] = NULL;
+          perror("BAR mmap");
+          goto done;
+        }
+      }
+    if (!maps[bar])
+      goto done;
+  }
+  a.common = (volatile uint8_t *)maps[regions[0].bar] + regions[0].offset;
+  a.notify = (volatile uint8_t *)maps[regions[1].bar] + regions[1].offset;
+  a.multiplier = regions[1].multiplier;
+  a.isr = (volatile uint8_t *)maps[regions[2].bar] + regions[2].offset;
+  volatile uint8_t *device = (volatile uint8_t *)maps[regions[3].bar] + regions[3].offset;
+  uint8_t device_config[257] = {0};
+  size_t dn = regions[3].length < sizeof device_config ? regions[3].length : sizeof device_config;
+  for (size_t i = 0; i < dn; i++)
+    device_config[i] = device[i];
+  if (hs_mount_tag(device_config, dn, &tag, &taglen)) {
+    fprintf(stderr, "HOSTSHARE malformed virtio-9p device tag\n");
+    goto done;
+  }
+  if (taglen != strlen(options.tag) || memcmp(tag, options.tag, taglen)) {
+    fprintf(stderr, "HOSTSHARE mount tag mismatch: expected %s (device tag length %u)\n", options.tag,
+            (unsigned)taglen);
+    goto done;
+  }
+  a.common[20] = 0;
+  for (int i = 0; a.common[20] && i < 100; i++)
+    usleep(1000);
+  if (a.common[20])
+    goto done;
+  a.common[20] = 1;
+  a.common[20] = 3;
+  w32(a.common, 0);
+  uint64_t offered = r32(a.common + 4);
+  w32(a.common, 1);
+  offered |= (uint64_t)r32(a.common + 4) << 32;
+  if (hs_features(offered, &selected))
+    goto done;
+  w32(a.common + 8, 0);
+  w32(a.common + 12, (uint32_t)selected);
+  w32(a.common + 8, 1);
+  w32(a.common + 12, (uint32_t)(selected >> 32));
+  a.common[20] = 11;
+  if (!(a.common[20] & 8))
+    goto done;
+  w16(a.common + 22, 0);
+  if (r16(a.common + 24) < 8 || r16(a.common + 28))
+    goto done;
+  w16(a.common + 24, 8);
+  a.dma =
+      mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_NOCACHE, MAP_PRIVATE | MAP_ANON | MAP_PHYS, NOFD, 0);
+  if (a.dma == MAP_FAILED || mem_offset(a.dma, NOFD, 16384, &a.physical, &contiguous) < 0 || a.physical < 0 ||
+      contiguous < 16384)
+    goto done;
+  memset(a.dma, 0, 16384);
+  w64(a.common + 32, (uint64_t)a.physical);
+  w64(a.common + 40, (uint64_t)a.physical + 128);
+  w64(a.common + 48, (uint64_t)a.physical + 4096);
+  uint64_t no = (uint64_t)r16(a.common + 30) * a.multiplier;
+  if (no + 2 > regions[1].length || no % 2)
+    goto done;
+  a.doorbell = (volatile uint16_t *)(a.notify + no);
+  if (pci_device_read_cmd(bdf, &original) != PCI_ERR_OK)
+    goto done;
+  changed = 1;
+  if (pci_device_write_cmd(h, original | 2, &current) != PCI_ERR_OK || !(current & 2))
+    goto done;
+  if (options.msix) {
+    int_t idx = pci_device_find_capid(bdf, CAPID_MSIX);
+    if (idx < 0) {
+      puts("HOSTSHARE MSIX absent");
+      goto done;
+    }
+    if ((error = pci_device_read_cap(bdf, &mcap, idx)) != PCI_ERR_OK)
+      goto done;
+    if ((error = cap_msix_set_nirq(h, mcap, 1)) != PCI_ERR_OK) {
+      puts("HOSTSHARE MSIX set_nirq FAIL");
+      goto done;
+    }
+    if ((error = pci_device_cfg_cap_enable(h, pci_reqType_e_UNSPECIFIED, mcap)) != PCI_ERR_OK) {
+      puts("HOSTSHARE MSIX cap_enable FAIL");
+      goto done;
+    }
+    menabled = 1;
+    a.msix = 1;
+    w16(a.common + 26, 0);
+    if (r16(a.common + 26) != 0) {
+      puts("HOSTSHARE MSIX queue vector rejected");
+      goto done;
+    }
+  }
+  pci_irq_t irq = -1;
+  int_t ni = 1;
+  if (pci_device_read_irq(h, &ni, &irq) != PCI_ERR_OK || ni != 1 || irq < 0)
+    goto done;
+  printf("HOSTSHARE IRQ api=%d config=%u\n", irq, config[0x3c]);
+  if (options.pci_line)
+    irq = config[0x3c];
+  a.irq = irq;
+  a.channel = ChannelCreate(0);
+  if (a.channel < 0)
+    goto done;
+  a.connection = ConnectAttach(0, 0, a.channel, _NTO_SIDE_CHANNEL, 0);
+  if (a.connection < 0)
+    goto done;
+  struct sigevent ev;
+  SIGEV_PULSE_INIT(&ev, a.connection, 10, _PULSE_CODE_MINAVAIL + 1, 0);
+  a.interrupt = InterruptAttachEvent(irq, &ev, _NTO_INTR_FLAGS_TRK_MSK);
+  if (a.interrupt < 0) {
+    perror("InterruptAttachEvent");
+    goto done;
+  }
+  if (pci_device_write_cmd(h, (original | 6) & ~0x400, &current) != PCI_ERR_OK || (current & 6) != 6)
+    goto done;
+  w16(a.common + 28, 1);
+  a.common[20] = 15;
+  __sync_synchronize();
+  printf("HOSTSHARE F1 READY tag=%s features=%llx irq=%d dma=%llx\n", options.tag,
+         (unsigned long long)selected, irq, (unsigned long long)a.physical);
+  memset(body, 0, sizeof body);
+  le32(body, 4096);
+  body[4] = 8;
+  memcpy(body + 6, "9P2000.L", 8);
+  if (exchange(&a, 100, HS_NOTAG, body, 14, 101, &frame) || get32(frame.body) != 4096)
+    goto done;
+  memset(body, 0, sizeof body);
+  le32(body, 1);
+  le32(body + 4, HS_NOFID);
+  body[8] = 4;
+  memcpy(body + 10, "root", 4); /* uname, empty aname, n_uname0 */
+  if (exchange(&a, 104, 1, body, 20, 105, &frame))
+    goto done;
+  if (options.mount) {
+    mount_pause_read = options.pause;
+    rc = serve_mount(&a, options.drop, options.mountpoint);
+    goto done;
+  }
+  memset(body, 0, sizeof body);
+  le32(body, 1);
+  le32(body + 4, 2);
+  body[8] = 1;
+  body[10] = 9;
+  memcpy(body + 12, "hello.txt", 9);
+  if (exchange(&a, 110, 2, body, 21, 111, &frame) || frame.body_length != 15 || frame.body[0] != 1)
+    goto done;
+  memset(body, 0, sizeof body);
+  le32(body, 2);
+  if (exchange(&a, 12, 3, body, 8, 13, &frame))
+    goto done;
+  memset(body, 0, sizeof body);
+  le32(body, 2);
+  le32(body + 12, 256);
+  if (exchange(&a, 116, 4, body, 16, 117, &frame))
+    goto done;
+  const char expected[] = "HostShare F0 public synthetic test only.\n";
+  if (get32(frame.body) != sizeof expected - 1 || memcmp(frame.body + 4, expected, sizeof expected - 1))
+    goto done;
+  puts("HOSTSHARE F2 READONLY BYTE_EXACT PASS");
+  le32(body, 2);
+  if (exchange(&a, 120, 5, body, 4, 121, &frame))
+    goto done;
+  le32(body, 1);
+  if (exchange(&a, 120, 6, body, 4, 121, &frame))
+    goto done;
+  rc = 0;
 done:
- if(a.common){a.common[20]=0;__sync_synchronize();}
- if(a.privileges_reduced){
-  uint8_t status=a.common?a.common[20]:255;uint16_t enabled=a.common?r16(a.common+28):1;
-  printf("HOSTSHARE REDUCED_RESET status=%u queue_enable=%u PCI_BACKEND_SKIPPED\n",status,enabled);
-  if(status||enabled){puts("HOSTSHARE reset unconfirmed; retain DMA until VM stop");for(;;)pause();}
- }
- if(changed&&!a.privileges_reduced){if(pci_device_write_cmd(h,original&~4,&current)!=PCI_ERR_OK||(current&4)){puts("HOSTSHARE cannot quiesce; retain DMA until VM stop");for(;;)pause();}}
- if(a.interrupt>=0)InterruptDetach(a.interrupt);
- if(menabled&&!a.privileges_reduced)pci_device_cfg_cap_disable(h,pci_reqType_e_UNSPECIFIED,mcap);
- if(mcap)free(mcap);
- if(a.connection>=0)ConnectDetach(a.connection);if(a.channel>=0)ChannelDestroy(a.channel);
- if(a.dma!=MAP_FAILED)munmap(a.dma,16384);
- for(int i=0;i<6;i++)if(maps[i])munmap(maps[i],maplen[i]);
- if(h&&!a.privileges_reduced){if(changed)pci_device_write_cmd(h,original,NULL);pci_device_detach(h);}
- ThreadCtl(_NTO_TCTL_IO_LEVEL,(void *)(uintptr_t)_NTO_IO_LEVEL_NONE);
- printf("HOSTSHARE NATIVE RC=%d pci=%s errno=%d\n",rc,pci_strerror(error),errno);return rc;
+  if (a.common) {
+    a.common[20] = 0;
+    __sync_synchronize();
+  }
+  if (a.privileges_reduced) {
+    uint8_t status = a.common ? a.common[20] : 255;
+    uint16_t enabled = a.common ? r16(a.common + 28) : 1;
+    printf("HOSTSHARE REDUCED_RESET status=%u queue_enable=%u PCI_BACKEND_SKIPPED\n", status, enabled);
+    if (status || enabled) {
+      puts("HOSTSHARE reset unconfirmed; retain DMA until VM stop");
+      for (;;)
+        pause();
+    }
+  }
+  if (changed && !a.privileges_reduced) {
+    if (pci_device_write_cmd(h, original & ~4, &current) != PCI_ERR_OK || (current & 4)) {
+      puts("HOSTSHARE cannot quiesce; retain DMA until VM stop");
+      for (;;)
+        pause();
+    }
+  }
+  if (a.interrupt >= 0)
+    InterruptDetach(a.interrupt);
+  if (menabled && !a.privileges_reduced)
+    pci_device_cfg_cap_disable(h, pci_reqType_e_UNSPECIFIED, mcap);
+  if (mcap)
+    free(mcap);
+  if (a.connection >= 0)
+    ConnectDetach(a.connection);
+  if (a.channel >= 0)
+    ChannelDestroy(a.channel);
+  if (a.dma != MAP_FAILED)
+    munmap(a.dma, 16384);
+  for (int i = 0; i < 6; i++)
+    if (maps[i])
+      munmap(maps[i], maplen[i]);
+  if (h && !a.privileges_reduced) {
+    if (changed)
+      pci_device_write_cmd(h, original, NULL);
+    pci_device_detach(h);
+  }
+  ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_NONE);
+  printf("HOSTSHARE NATIVE RC=%d pci=%s errno=%d\n", rc, pci_strerror(error), errno);
+  return rc;
 }
