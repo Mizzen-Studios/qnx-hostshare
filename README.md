@@ -2,6 +2,17 @@
 
 A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [Watch the demo](https://youtu.be/O0SA7W6gFyE).
 
+Recorded QNX serial output ([original transcript](docs/acceptance/recording-20261115/host-edit.txt)):
+
+```text
+# cat /mnt/host/hello.txt
+HostShare host edit observed without rebuild.
+```
+
+```text
+Host editor → read-only export → QEMU virtio-9p → QNX resource manager → cat / stat / read
+```
+
 ## Requirements
 
 - **QNX SDK:** QNX SDP 8.0 (free non-commercial licence).
@@ -38,7 +49,7 @@ This prints an **unvalidated template**, not a launch command or native PASS. A 
 | Evidence route | State |
 |---|---|
 | Recorded journey | Bounded source-bound observations; not current live health. |
-| HOST checks | 97 Python tests passed; portable C separate; not native acceptance. |
+| HOST checks | Run `make host-check`; Python and portable C checks are not native acceptance. |
 | Native / reproduction scope | Attempt 3 PASS for boot mount, developer loop, conformance and normal detach. [Exact status](STATUS.md). |
 | Repository | PUBLIC; earlier private-state wording is stale. |
 

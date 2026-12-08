@@ -1,3 +1,7 @@
+> Current native evidence: [26 November Attempt 3](acceptance/boot-loop-20261126/final3/RESULT.md)
+> passed boot mount, default conformance, developer loop and normal TERM detach at its pinned source.
+> The 19–25 November material below is historical; December source changes require separate native acceptance.
+
 > 25Nov feature A: HOST implementation/tests only; boot mount and developer-loop
 > native gates NOT_RUN pending parent grants. Exact guest readback replaces the
 > absent guest hash applet in the new route; the20Nov failure is NOT relabelled.

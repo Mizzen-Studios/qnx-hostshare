@@ -1,3 +1,12 @@
+# Current evidence ledger
+
+| Scope | State |
+|---|---|
+| 26 Nov source `ca97f605` | [Scoped native PASS](docs/acceptance/boot-loop-20261126/final3/RESULT.md): boot mount, default conformance, developer loop, TERM detach. |
+| December source | Host-checked only. QNX build and runtime not rerun. |
+| F1 backend recovery | [Host reference model and native gates](docs/RECOVERY_DESIGN.md); no native recovery claim. |
+| F2 notifications / F3 throughput | Not implemented or verified in this checkpoint. |
+
 > Latest26Nov final3: **scoped native boot/developer-loop PASS**, raw suite exit0.
 > Passive mount before first TX, PIDguard, default conformance, exact SDK client
 > readback/output/exit and normal TERM detach/process/path gates all passed.
