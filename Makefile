@@ -12,6 +12,8 @@ host-check:
 	mkdir -p "$(BUILD_DIR)"
 	$(CC) $(HOST_FLAGS) -Icore $(CORE) tests/test_core.c -o "$(BUILD_DIR)/test-core"
 	"$(BUILD_DIR)/test-core"
+	$(CC) $(HOST_FLAGS) -Icore core/protocol.c core/backend_ipc.c tests/test_backend_ipc.c -o "$(BUILD_DIR)/test-backend-ipc"
+	"$(BUILD_DIR)/test-backend-ipc"
 	$(CC) $(HOST_FLAGS) -Icore tests/test_handoff_config.c -o "$(BUILD_DIR)/test-config"
 	"$(BUILD_DIR)/test-config"
 	$(CC) $(HOST_FLAGS) -c native/conformance.c -o "$(BUILD_DIR)/conformance.o"

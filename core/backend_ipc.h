@@ -1,0 +1,49 @@
+/* Apache-2.0. Private depth-one IPC, same-binary frontend/backend ABI. */
+#ifndef HS_BACKEND_IPC_H
+#define HS_BACKEND_IPC_H
+#include "hostshare.h"
+
+#define HS_IPC_MSIZE 4096u
+#define HS_IPC_DATA (HS_IPC_MSIZE - 11u)
+#define HS_IPC_PATH 1024u
+
+/* Byte envelope: LE generation[8], LE serial[8], then exactly one 9P frame.
+ * Nonzero counters, no wrap. No DMA address or caller pointer crosses IPC. */
+#define HS_IPC_HEADER 16u
+#define HS_IPC_MAX (HS_IPC_HEADER + HS_IPC_MSIZE)
+int hs_ipc_request(uint8_t *, size_t *, uint64_t, uint64_t, uint8_t, uint16_t,
+                   const void *, size_t);
+int hs_ipc_decode_request(const uint8_t *, size_t, uint64_t, uint64_t,
+                          struct hs_frame *, uint8_t *);
+int hs_ipc_reply(uint8_t *, size_t *, uint64_t, uint64_t, uint8_t, uint16_t,
+                 const void *, size_t);
+int hs_ipc_decode_reply(const uint8_t *, size_t, uint64_t, uint64_t, uint8_t,
+                        uint16_t, struct hs_frame *);
+
+/* The owner serializes calls and preserves DMA until its platform proves safe
+ * release. Neither a transport failure nor a worker's reply is reset proof. */
+enum hs_ipc_result { HS_IPC_OK, HS_IPC_DEAD, HS_IPC_UNCERTAIN };
+struct hs_backend_ops {
+  enum hs_ipc_result (*call)(void *, const uint8_t *, size_t, uint8_t *, size_t *);
+  /* Success asserts death reaped, DMA lifetime and reset proven, replacement
+   * initialized, and VERSION/ATTACH complete for the new generation. */
+  int (*restart)(void *, uint64_t, uint64_t);
+  /* Rewalk/lopen; reject a changed object (return its qid.path for comparison). */
+  int (*reopen)(void *, const char *, uint32_t *, uint64_t *);
+};
+struct hs_frontend {
+  const struct hs_backend_ops *ops;
+  void *context;
+  uint64_t generation, serial;
+  int fenced;
+};
+struct hs_read_handle {
+  char path[HS_IPC_PATH];
+  uint64_t generation, qid_path, offset;
+  uint32_t fid;
+};
+/* Regular files only. Returns local errno; offset/data unchanged on failure.
+ * A lost READ gets at most one replay; directory cookies are not replayable. */
+int hs_backend_read(struct hs_frontend *, struct hs_read_handle *,
+                    void *, size_t, size_t *);
+#endif
