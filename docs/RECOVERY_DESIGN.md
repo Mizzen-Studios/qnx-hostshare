@@ -115,6 +115,39 @@ sanitized receipt even on failure, and stop/reap the guest before releasing
 the lease. No attempt budget is implied by this plan.
 
 
+## Wave 1 QNX source checkpoint — not launchable for acceptance
+
+`--mount-split-supervised` is a separate experimental mode; ordinary
+`--mount-split` retains the R1 topology. The new outer process keeps the shared
+physical allocation while starting exactly one backend child. The backend
+still forks the R1 frontend; its parent-change fence therefore stays intact.
+The supervisor records the device's BDF and stable PCI config identity before
+fork; the child uses that BDF, acquires the exclusive handle and compares the
+identity and physical extent before BAR or ring use. This matches the expected
+device in a fixed topology, not a guarantee against physical hot swap.
+The existing queue reset/status, queue-disabled and bus-master-off readbacks
+still precede initial ring writes. There is no claim about old IRQ ownership.
+
+The outer process is sole waiter for the worker and blocks ordinary stop
+signals while holding the mapping. It parks after exact terminal reap or wait
+failure; neither a clean exit nor a worker log releases DMA. Even normal TERM
+of this experimental frontend leaves the supervisor parked, so this source
+cannot satisfy the R2 cleanup gate. Do not SIGKILL the supervisor while the
+guest is running; loss of the supervisor itself is outside this design.
+No replacement, republish, release or replay path is wired. Host checks cover
+the shared wait helper (including lost ownership and an unrelated child),
+argument parsing and the existing models; they do not compile the QNX branch.
+
+Open native review items: verify QNX fork/inheritance of the mapping and PCI
+client state, then add supervisor-owned old IRQ/MSI-X teardown evidence and
+independent PCI reacquisition, matching PCI/DMA identity, and ordered reset,
+queue-disabled and bus-master-off readback before any ring reuse. Do not infer
+IRQ cleanup from a device reset, a free IRQ number, or a terminal reap. A
+future candidate also needs authenticated new endpoints and staged
+VERSION/ATTACH while retaining the frontend; only the supervisor may authorize
+recovery or release. No SDK, guest or serialized slot is needed for this
+source checkpoint.
+
 ## R2 admission plan — blocked, do not launch this source
 
 The [R1 target receipt](acceptance/hostshare-r1-20261208/target-pass.json) is
@@ -137,7 +170,13 @@ replacement, or replay. The changes above have not been built or booted on QNX.
    releases the exclusive slot (serialized, 2 GiB overall, SDK guest at most
    1 GiB). Baseline the R1 checks on that exact candidate before recovery.
    Keep in-flight replay disabled. First exercise a controlled between-RPC
-   backend SIGKILL with the same open client FD: verify unchanged frontend
+   backend SIGKILL with the same open client FD. Use one reader in a
+   quiescent mount: complete and verify a nonzero prefix, keep its FD open,
+   block the reader on a separate control pipe, and exclude other mount
+   traffic. Require a synchronized idle barrier with equal submitted/used
+   indices and no pending frontend IPC, and hold that barrier through the
+   exact-worker kill and reap. Release the reader only after replacement
+   admission; do not use lseek, close or reopen on the client FD. Verify unchanged frontend
    PID, reap, same DMA mapping, ordered reset/IRQ/PCI and new worker PID/epoch,
    VERSION/ATTACH, rewalk/lopen identity, correct next offset and bytes.
    If a verified idle boundary is missing, stop instead of treating a timed

@@ -9,7 +9,11 @@ int main(int argc,char **argv){
  char *custom[]={"hs","--tag","dev-inputs","--mountpoint","/mnt/dev-inputs","--mount","--pci-line"};
  assert(!hs_options_parse(7,custom,&o)&&!strcmp(o.tag,"dev-inputs"));
  char *split[]={"hs","--mount-split","--mountpoint","/mnt/split"};
- assert(!hs_options_parse(4,split,&o)&&o.mount&&o.split);
+ assert(!hs_options_parse(4,split,&o)&&o.mount&&o.split&&!o.supervised);
+ char *supervised[]={"hs","--mount-split-supervised","--mountpoint","/mnt/split"};
+ assert(!hs_options_parse(4,supervised,&o)&&o.mount&&o.split&&o.supervised);
+ char *two_split[]={"hs","--mount-split-supervised","--mount-split"};
+ assert(hs_options_parse(3,two_split,&o));
  char *conflict[]={"hs","--mount-split","--mount-drop"};
  assert(hs_options_parse(3,conflict,&o));
  assert(!hs_tag_valid(""));assert(!hs_tag_valid("a/b"));assert(!hs_tag_valid(".."));

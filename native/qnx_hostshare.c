@@ -113,6 +113,7 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
   printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n", type, frame->kind, count);
   return 0;
 }
+#include "hostshare_supervisor.h"
 #include "hostshare_split.h"
 #include "hostshare_mount.h"
 
@@ -162,11 +163,8 @@ static int split_frontend(const struct hs_options *options, const struct adapter
       le32(attach + 4, HS_NOFID);
       attach[8] = 4;
       memcpy(attach + 10, "root", 4);
-      off_t physical;
-      size_t contiguous;
-      if (!mem_offset(a->dma, NOFD, 16384, &physical, &contiguous) &&
-          physical == a->physical && contiguous >= 16384 &&
-          !mprotect(a->dma, 16384, PROT_READ) &&
+      if (split_dma_matches(a) &&
+          !mprotect(a->dma, SPLIT_DMA_SIZE, PROT_READ) &&
           !split_rpc(100, HS_NOTAG, version, sizeof version, 101, &f) &&
           f.body_length == sizeof version && !memcmp(f.body, version, sizeof version) &&
           !split_rpc(104, 1, attach, sizeof attach, 105, &f)) {
@@ -230,13 +228,18 @@ int main(int argc, char **argv) {
   const uint8_t *tag;
   pci_bdf_t bdf = PCI_BDF_NONE;
   int ready[2] = {-1, -1};
+  struct split_identity pinned;
   if (options.split) {
-    a.dma = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_NOCACHE,
+    a.dma = mmap(NULL, SPLIT_DMA_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE,
                  MAP_SHARED | MAP_ANON | MAP_PHYS, NOFD, 0);
     if (a.dma == MAP_FAILED ||
-        mem_offset(a.dma, NOFD, 16384, &a.physical, &contiguous) < 0 ||
-        a.physical < 0 || contiguous < 16384 ||
-        (split.channel = ChannelCreate(0)) < 0 || pipe(ready))
+        mem_offset(a.dma, NOFD, SPLIT_DMA_SIZE, &a.physical, &contiguous) < 0 ||
+        a.physical < 0 || contiguous < SPLIT_DMA_SIZE)
+      goto done;
+    if (options.supervised &&
+        (split_read_identity(split_find_device(), &pinned) || split_supervise(&a)))
+      goto done;
+    if ((split.channel = ChannelCreate(0)) < 0 || pipe(ready))
       goto done;
     pid_t backend = getpid();
     split.frontend = fork();
@@ -256,9 +259,7 @@ int main(int argc, char **argv) {
     perror("IO_LEVEL");
     goto done;
   }
-  bdf = pci_device_find(0, 0x1af4, 0x1049, PCI_CCODE_ANY);
-  if (bdf == PCI_BDF_NONE)
-    bdf = pci_device_find(0, 0x1af4, 0x1009, PCI_CCODE_ANY);
+  bdf = options.supervised ? pinned.bdf : split_find_device();
   if (bdf == PCI_BDF_NONE) {
     fprintf(stderr, "HOSTSHARE virtio-9p PCI device not found; check QEMU readonly export wiring\n");
     goto done;
@@ -267,6 +268,16 @@ int main(int argc, char **argv) {
   if (!h) {
     fprintf(stderr, "HOSTSHARE virtio-9p PCI attach failed: %s\n", pci_strerror(error));
     goto done;
+  }
+  if (options.supervised) {
+    struct split_identity actual;
+    if (split_read_identity(bdf, &actual) ||
+        memcmp(actual.ids, pinned.ids, sizeof pinned.ids) || !split_dma_matches(&a)) {
+      puts("HOSTSHARE SUPERVISOR_IDENTITY_REJECTED");
+      goto done;
+    }
+    printf("HOSTSHARE SUPERVISOR_IDENTITY_MATCH bdf=%u extent=%d\n",
+           (unsigned)bdf, SPLIT_DMA_SIZE);
   }
   if ((error = pci_device_read_ba(h, &nb, bars, pci_reqType_e_UNSPECIFIED)) != PCI_ERR_OK || nb < 0 || nb > 6)
     goto done;

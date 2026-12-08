@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "host_supervisor.h"
+#include "exact_child.h"
 #include <errno.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -39,13 +40,10 @@ int hs_host_reap(struct hs_host_supervisor *s) {
   if (getpid() != s->owner || s->child <= 0)
     return -1;
   int status;
-  pid_t got;
-  do {
-    got = waitpid(s->child, &status, WNOHANG);
-  } while (got < 0 && errno == EINTR);
-  if (got == 0)
+  int got = hs_exact_child(s->child, WNOHANG, &status);
+  if (!got)
     return 0;
-  if (got != s->child || (!WIFEXITED(status) && !WIFSIGNALED(status))) {
+  if (got < 0) {
     if (got < 0 && errno == ECHILD)
       s->child = 0; /* Ownership lost; never wait on a recycled PID. */
     close_link(s);
