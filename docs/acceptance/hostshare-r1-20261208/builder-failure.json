@@ -1,0 +1,59 @@
+{
+  "status": "FAIL",
+  "failed_gate": "clean_builder_shutdown",
+  "source_sha": "a8043d47bd6cf936921ede658a928600c935c99e",
+  "source_ci": {
+    "url": "https://github.com/Mizzen-Studios/qnx-hostshare/actions/runs/48154231349",
+    "workflow": "host-only",
+    "job": "host",
+    "conclusion": "success"
+  },
+  "builder_launches": 1,
+  "target_boots": 0,
+  "target_admission": "BLOCKED",
+  "readiness_budget_seconds": 540,
+  "ready_seconds": 247,
+  "compiler_rc": 0,
+  "caps": {
+    "guest_memory_mib": 1024,
+    "vcpus": 1,
+    "tcg_mib": 256,
+    "host_memory_bytes": 2147483648,
+    "host_reserve_bytes": 67108864,
+    "swap_limit_bytes": 0,
+    "cpu_percent": 100,
+    "nice": 15,
+    "nic": "none",
+    "sampled_peak_bytes": 1203884032,
+    "samples": 455,
+    "memory_events_max_oom_oom_kill": [0, 0, 0]
+  },
+  "shutdown": {
+    "outer_timeout_seconds": 75,
+    "acpi_stop_rc": 124,
+    "owner_rc": 143,
+    "qemu_exit_receipt_present": false,
+    "stop_log_bytes": 0,
+    "guest_shutdown_observed": true,
+    "guest_poweroff_observed": false,
+    "last_pending_stop_unit": "finalrd.service",
+    "last_observed_unit_wait_seconds": 70,
+    "displayed_unit_deadline_seconds": 91
+  },
+  "post_run_cleanup_as_observed_by_original_verifier": {
+    "lease_free": true,
+    "no_qemu": true,
+    "pending_queue_empty": true
+  },
+  "offline_artifact_review": {
+    "result": "BINDINGS_MATCH_NOT_ADMISSIBLE",
+    "archived_regular_files_verified": 562,
+    "archived_symlinks_verified": 27,
+    "manifest_source_files_verified": 11,
+    "elf_format": "ELF64 little-endian x86-64 PIE with QNX interpreter",
+    "elf_bytes": 69408,
+    "elf_sha256": "425cb6e1c9e175c76cf8e1271bb96c822d8376160b1db8f962e200b23e7743f7",
+    "sdk_receipt_sha256": "cead2840b365d89a57f5a06a388a7bc3e5e5a8283199097fec1d44f470a4caee",
+    "manifest_sha256": "954367004933edcb43179b768079b31f3d623c5160bbd800e396c80329f373c4"
+  }
+}

@@ -1,10 +1,36 @@
 # HostShare R1: split mount and normal detach
 
-**NOT RUN.** R1 is the first of three coordinated HostShare milestones. This
+**Target NOT RUN.** R1 is the first of three coordinated HostShare milestones. This
 lane exercises one target boot, no crash, respawn, remount, or active-DMA kill.
 The installed-SDK builder needs separate explicit admission and is stopped
 and reaped before the target lease. Keep the lock reserved for CANopy until
 the coordinator releases it. Never queue a job while waiting.
+
+## 2026-12-08 builder attempt: FAIL, target blocked
+
+The [sanitized builder receipt](acceptance/hostshare-r1-20261208/builder-failure.json)
+records compiler exit 0 and a failed clean shutdown. Guest serial showed
+shutdown in progress; `apport.service` and `snapd.service` stopped, but
+`finalrd.service` was still stopping at 70 seconds against a displayed 91-second
+deadline. The 75-second host deadline cut that wait short. The scope fallback
+reaped the VM, but owner exit 143 and the missing QEMU exit receipt prevent a
+clean-shutdown pass. The buffered stop log was empty; no clean QMP poweroff was
+captured. This does not establish why the guest service took so long or that
+waiting longer would have succeeded.
+
+Host-only review matched the complete staged archive, manifest source hashes
+and Makefile, ELF and SDK receipt digests. The SDK/compiler hashes were recorded
+by the builder, not independently recomputed on the host. No ELF was executed.
+These checks do not cure the failed shutdown gate.
+
+One new builder attempt requires explicit owner/coordinator approval and an
+EDU lease handoff. Review a bounded graceful wait with margin beyond the guest's
+observed stop deadline, with the QMP command response and shutdown events logged
+durably as they arrive. Require guest-initiated shutdown evidence and independently
+recorded QEMU and owner exits of 0. A QMP quit or scope termination is cleanup
+only, never a pass. Preserve the same resource limits and use a clean checkout
+at the exact admitted SHA (not the receipt commit), or obtain a new source pin.
+Only consider separate target admission after a clean builder repeat.
 
 ## After the coordinator admits the pinned SHA and builder
 
