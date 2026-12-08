@@ -44,6 +44,19 @@ static void wire_errors(void){
   assert(hs_9p_errno(cases[i].wire)==cases[i].local);
  }
 }
+static void dirent_boundaries(void){
+ uint8_t entry[280]={0};size_t n;
+ memset(entry+24,'x',256);
+ for(unsigned len=0;len<=256;len++){
+  entry[22]=(uint8_t)len;entry[23]=(uint8_t)(len>>8);
+  for(size_t available=0;available<=sizeof entry;available++){
+   n=999;
+   int ok=hs_9p_dirent(entry,available,&n)==0;
+   assert(ok==(len>0&&len<=255&&available>=24+len));
+   assert(n==(ok?len:999));
+  }
+ }
+}
 static void protocol(void){
  uint8_t body[256]={0},wire[512];size_t n;struct hs_frame f;unsigned i;
  const uint8_t version[]={0,32,0,0,8,0,'9','P','2','0','0','0','.','L'};
@@ -68,4 +81,4 @@ static void protocol(void){
  /* Deterministic malformed inputs; zero payloads are not live traffic. */
  for(i=0;i<512;i++){memset(wire,0,sizeof wire);assert(hs_9p_decode(wire,i,512,12,117,&f));}
 }
-int main(void){transport();protocol();wire_errors();puts("C_CORE_PASS transport/protocol groups; synthetic fixtures only; native NOT_RUN");return 0;}
+int main(void){transport();protocol();wire_errors();dirent_boundaries();puts("C_CORE_PASS transport/protocol groups; synthetic fixtures only; native NOT_RUN");return 0;}

@@ -26,6 +26,7 @@ int hs_complete(struct hs_queue *,uint16_t,uint32_t);
  * Body encoder accepts already assembled LE fields, validates them, then copies.
  * This is not a session/fid table or filesystem implementation. */
 struct hs_frame { uint8_t kind; uint16_t tag; const uint8_t *body; uint32_t body_length; };
+int hs_9p_dirent(const uint8_t *p, size_t available, size_t *name_length);
 int hs_9p_errno(uint32_t wire_errno);
 int hs_9p_decode(const uint8_t *,size_t,uint32_t,uint16_t,uint8_t,struct hs_frame *);
 int hs_9p_encode(uint8_t *,size_t,uint32_t,uint8_t,uint16_t,const uint8_t *,size_t,size_t *);

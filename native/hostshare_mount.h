@@ -21,25 +21,75 @@ static int rpc(uint8_t type,const void *body,size_t n,uint8_t reply,struct hs_fr
  return exchange(mount_adapter,type,tag,body,n,reply,f);
 }
 static void clunk(uint32_t fid){uint8_t b[4];struct hs_frame f;le32(b,fid);(void)rpc(120,b,4,121,&f);}
-static int mount_open(resmgr_context_t *ctp,io_open_t *msg,RESMGR_HANDLE_T *handle,void *extra){
- (void)handle;(void)extra;uint8_t b[2048]={0};struct hs_frame f;size_t at=10;unsigned count=0;int e;
- if((msg->connect.ioflag&_IO_FLAG_WR)||(msg->connect.ioflag&(O_CREAT|O_TRUNC|O_APPEND)))return EROFS;
- uint32_t fid=next_fid++;if(fid==HS_NOFID)return EMFILE;
- le32(b,1);le32(b+4,fid);
- const char *p=msg->connect.path;
- while(*p){const char *end=strchr(p,'/');size_t n=end?(size_t)(end-p):strlen(p);
-  if(n==0||n>255||count>=16||at+2+n>sizeof b||(n==1&&p[0]=='.')||(n==2&&p[0]=='.'&&p[1]=='.'))return EINVAL;
-  b[at]=n;b[at+1]=n>>8;memcpy(b+at+2,p,n);at+=2+n;count++;p+=n;if(*p)p++;
+/* Transfer ownership of one intermediate fid at a time. */
+static int walk_path(const char *path,uint32_t *result){
+ uint32_t parent=1;
+ do{
+  uint8_t b[4089]={0};struct hs_frame f;size_t at=10;unsigned count=0;
+  int e=EOK;
+  uint32_t fid=next_fid;
+  if(fid==HS_NOFID){if(parent!=1)clunk(parent);return EMFILE;}
+  next_fid++;
+  le32(b,parent);le32(b+4,fid);
+  while(*path&&count<16){
+   const char *end=strchr(path,'/');size_t n=end?(size_t)(end-path):strlen(path);
+   if(n>255){e=ENAMETOOLONG;break;}
+   if(!n||(n==1&&path[0]=='.')||(n==2&&path[0]=='.'&&path[1]=='.')){e=EINVAL;break;}
+   if(sizeof b-at<2+n)break;
+   b[at]=n;b[at+1]=n>>8;memcpy(b+at+2,path,n);at+=2+n;count++;
+   path+=n;if(*path)path++;
+  }
+  b[8]=count;
+  if(!e)e=rpc(110,b,at,111,&f);
+  if(!e&&(f.body[0]!=count||f.body[1])){
+   if(f.body[0]||f.body[1])clunk(fid);
+   e=ENOENT;
+  }
+  if(parent!=1)clunk(parent);
+  if(e)return e;
+  parent=fid;
+ }while(*path);
+ *result=parent;return EOK;
+}
+static int getattr_fid(uint32_t fid,struct hs_frame *frame){
+ uint8_t b[12]={0};
+ le32(b,fid);put64(b+4,UINT64_C(0x7ff));
+ return rpc(24,b,sizeof b,25,frame);
+}
+static void refresh_metadata(iofunc_attr_t *attr,const uint8_t *body){
+ const uint64_t valid=get64(body);
+ attr->inode=(ino_t)get64(body+13); /* qid.path */
+ if(valid&UINT64_C(0x200))attr->nbytes=get64(body+49);
+ if((valid&UINT64_C(0x20))&&get64(body+73)<1000000000){
+  attr->atime=(time_t)get64(body+65);attr->atime_ns=(unsigned)get64(body+73);
+  attr->flags&=~IOFUNC_ATTR_ATIME;
  }
- b[8]=count;
- if((e=rpc(110,b,at,111,&f)))return e;
- if(f.body[0]!=count||f.body[1]){clunk(fid);return ENOENT;}
- memset(b,0,12);le32(b,fid);put64(b+4,UINT64_C(0x7ff));
- if((e=rpc(24,b,12,25,&f))){clunk(fid);return e;}
- mode_t mode=get32(f.body+21);uint64_t size=get64(f.body+49);
+ if((valid&UINT64_C(0x40))&&get64(body+89)<1000000000){
+  attr->mtime=(time_t)get64(body+81);attr->mtime_ns=(unsigned)get64(body+89);
+  attr->flags&=~IOFUNC_ATTR_MTIME;
+ }
+ if((valid&UINT64_C(0x80))&&get64(body+105)<1000000000){
+  attr->ctime=(time_t)get64(body+97);attr->ctime_ns=(unsigned)get64(body+105);
+  attr->flags&=~IOFUNC_ATTR_CTIME;
+ }
+}
+static int mount_stat(resmgr_context_t *ctp,io_stat_t *msg,iofunc_ocb_t *ocb){
+ struct mount_attr *a=(struct mount_attr *)ocb->attr;struct hs_frame f;
+ int e=getattr_fid(a->fid,&f);
+ if(e)return e;
+ refresh_metadata(&a->base,f.body);
+ return iofunc_stat_default(ctp,msg,ocb);
+}
+static int mount_open(resmgr_context_t *ctp,io_open_t *msg,RESMGR_HANDLE_T *handle,void *extra){
+ (void)handle;(void)extra;uint8_t b[12]={0};struct hs_frame f;int e;
+ if((msg->connect.ioflag&_IO_FLAG_WR)||(msg->connect.ioflag&(O_CREAT|O_TRUNC|O_APPEND)))return EROFS;
+ uint32_t fid;
+ if((e=walk_path(msg->connect.path,&fid)))return e;
+ if((e=getattr_fid(fid,&f))){clunk(fid);return e;}
+ mode_t mode=get32(f.body+21);
  if(!S_ISREG(mode)&&!S_ISDIR(mode)){clunk(fid);return ENOTSUP;}
  struct mount_attr *a=calloc(1,sizeof *a);if(!a){clunk(fid);return ENOMEM;}
- iofunc_attr_init(&a->base,(mode&S_IFMT)|(S_ISDIR(mode)?0555:0444),NULL,NULL);a->base.nbytes=size;a->fid=fid;
+ iofunc_attr_init(&a->base,(mode&S_IFMT)|(S_ISDIR(mode)?0555:0444),NULL,NULL);refresh_metadata(&a->base,f.body);a->fid=fid;
  memset(b,0,8);le32(b,fid);
  if((e=rpc(12,b,8,13,&f))){free(a);clunk(fid);return e;}
  e=iofunc_open(ctp,msg,&a->base,NULL,NULL);
@@ -62,7 +112,9 @@ static int mount_read(resmgr_context_t *ctp,io_read_t *msg,iofunc_ocb_t *ocb){
  size_t n=0;
  if(S_ISDIR(a->base.mode)){
   size_t at=4;
-  while(at<f.body_length){const uint8_t *d=f.body+at;size_t len=d[22]|((size_t)d[23]<<8);size_t rec=(offsetof(struct dirent,d_name)+len+1+7)&~(size_t)7;
+  while(at<f.body_length){const uint8_t *d=f.body+at;size_t len;
+   if(hs_9p_dirent(d,f.body_length-at,&len))return EIO;
+   size_t rec=(offsetof(struct dirent,d_name)+len+1+7)&~(size_t)7;
    if(n+rec>limit){if(!n)return EINVAL;break;}
    struct dirent *entry=(struct dirent *)(mount_reply+n);memset(entry,0,rec);entry->d_ino=get64(d+5);entry->d_offset=get64(d+13);entry->d_reclen=rec;entry->d_namelen=len;memcpy(entry->d_name,d+24,len);
    ocb->offset=entry->d_offset;n+=rec;at+=24+len;
@@ -111,7 +163,7 @@ static int serve_mount(struct adapter *a,int drop,const char *mountpoint){
  mount_adapter=a;dispatch_t *dpp=dispatch_create();if(!dpp){perror("dispatch_create");return 1;}
  resmgr_connect_funcs_t connect;resmgr_io_funcs_t io;resmgr_attr_t r={0};iofunc_attr_t root;
  iofunc_func_init(_RESMGR_CONNECT_NFUNCS,&connect,_RESMGR_IO_NFUNCS,&io);
- connect.open=mount_open;io.chmod=NULL;io.chown=NULL;io.utime=NULL;io.read=mount_read;io.write=mount_write;io.close_ocb=mount_close;
+ connect.open=mount_open;io.chmod=NULL;io.chown=NULL;io.utime=NULL;io.read=mount_read;io.stat=mount_stat;io.write=mount_write;io.close_ocb=mount_close;
  iofunc_attr_init(&root,S_IFDIR|0555,NULL,NULL);r.nparts_max=1;r.msg_max_size=8192;
  int attach_id;
  if((attach_id=resmgr_attach(dpp,&r,mountpoint,_FTYPE_ANY,_RESMGR_FLAG_DIR,&connect,&io,&root))<0){perror("resmgr_attach");return 1;}

@@ -1,0 +1,4 @@
+# QNX mkifs fragment. Stage the locally built executable on the build host.
+# This only includes the driver; the image owner configures the readonly
+# QEMU export, PCI startup, and reviewed one-shot mount separately.
+[uid=0 gid=0 perms=0755] /usr/sbin/qnx_hostshare=.local/qnx_hostshare
