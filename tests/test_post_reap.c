@@ -7,9 +7,10 @@ int main(void) {
     .irq = {17, 8}, .reaped_at = 10, .deadline = 100,
   };
   const struct hs_pci_readback pci = {
-    .scope = e.scope, .target = e.target, .acquired_at = 11, .status_at = 12,
-    .queue_at = 13, .command_at = 14, .exclusive = 1, .custody_continuous = 1,
-    .command = 3,
+    .scope = e.scope, .target = e.target, .acquired_at = 11, .decode_at = 12,
+    .reset_at = 13, .status_at = 14,
+    .queue_at = 15, .command_at = 16, .exclusive = 1, .custody_continuous = 1,
+    .decode_command = 6, .command = 3,
   };
   const struct hs_irq_readback irq = {
     .scope = e.scope, .target = e.target, .old = e.irq,
@@ -33,9 +34,11 @@ int main(void) {
   BAD_PCI(target.bdf, 124); BAD_PCI(target.config[1], 0);
   BAD_PCI(target.physical, 0x11000); BAD_PCI(target.length, 16385);
   BAD_PCI(exclusive, 0); BAD_PCI(custody_continuous, 0);
-  BAD_PCI(acquired_at, 10); BAD_PCI(status_at, 11); BAD_PCI(queue_at, 12);
-  BAD_PCI(command_at, 13); BAD_PCI(command_at, 21);
-  BAD_PCI(status, 1); BAD_PCI(queue_select, 1); BAD_PCI(queue_enable, 1); BAD_PCI(command, 7);
+  BAD_PCI(acquired_at, 10); BAD_PCI(decode_at, 11); BAD_PCI(reset_at, 12);
+  BAD_PCI(reset_at, 0); BAD_PCI(status_at, 13); BAD_PCI(queue_at, 14);
+  BAD_PCI(command_at, 15); BAD_PCI(command_at, 21);
+  BAD_PCI(decode_command, 4); BAD_PCI(command, 0); BAD_PCI(command, 7);
+  BAD_PCI(status, 1); BAD_PCI(queue_select, 1); BAD_PCI(queue_enable, 1); BAD_PCI(queue_status, 1);
 #define BAD_IRQ(field, value) do { \
   struct hs_irq_readback bad = irq; bad.field = (value); \
   assert(CHECK(&pci, &bad) == HS_IRQ_UNPROVED); \

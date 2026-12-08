@@ -343,8 +343,10 @@ two independent records for that attempt, old PID/generation and pinned
 PCI/DMA identity:
 
 - A supervisor-held exclusive PCI handle with continuous DMA custody and
-  strictly ordered post-reap observations: acquire, status zero, queue 0
-  disabled, then PCI command with bus mastering off. A provider must retain
+  strictly ordered post-reap observations: acquire, confirm PCI memory decode,
+  write full reset, read status zero, read back queue selector 0 and queue
+  disabled with status still zero, then independently read PCI Command with
+  bus mastering off and memory decode still on. A provider must retain
   exclusive custody across these observations and until safe handoff; an
   initial worker reset or a successful attach alone is not sufficient.
 - A separate kernel/route observation that the exact recorded old interrupt
@@ -420,3 +422,57 @@ prerequisites and baseline pass, admit one synchronized between-RPC case
 with unchanged frontend and client FD, verified new PID/generation,
 rewalk/qid/next offset, independent suffix and full checksum. Preserve
 sanitized failures; no randomized or in-flight campaign is part of Wave 1.
+
+
+### Wave 1 API review — old route still unproved
+
+Reviewed the locally retained QNX 8 interface headers (`pci/pci.h`,
+`pci/cap_msix.h`, `sys/neutrino.h`, `sys/mman.h`) and the public QNX
+reference. No SDK or guest was started.
+
+- **PCI ownership:** `pci_device_attach(bdf, pci_attachFlags_e_EXCLUSIVE, …)`
+  can establish current PCI-server exclusivity on success. Associate the
+  handle with the pinned BDF (`pci_bdf`), re-read stable config identity,
+  and sample the retained physical extent. The handle must remain live
+  throughout reset and through a reviewed handoff; attach success cannot
+  identify which old IRQ route was retired. `DETACH_DISCONNECT` describes
+  matched client detach and disconnect, not a worker-death receipt. PCI
+  discovery/config APIs can connect before attach; the current supervisor
+  discovers the device before fork. The reviewed declarations do not
+  establish that the child's inherited library state is fresh. Confirm a
+  supported per-process initialization path before implementing this provider.
+- **Device state:** With the exclusive handle and freshly validated memory
+  BAR/common-config bounds and decode, full reset and actual MMIO readbacks
+  can establish device status and queue-0 state. Require an independent
+  config read after clearing PCI Command bus-master enable; a write echo
+  is not a readback. Fail on missing access, mismatches or deadline, and
+  never touch the DMA ring as part of this check. The host validator now
+  rejects omitted/misordered reset, disabled memory decode bracketing the
+  MMIO, wrong queue selector, and status that is no longer zero at the
+  queue readback. It still consumes synthetic records only. No native
+  attach, MMIO write or command write was added.
+- **Kernel attachment vs platform route:**
+  [InterruptQuery](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/i/interruptquery.html)
+  documents a handler lookup by ID with PID/TID/vector and reports ESRCH
+  for an ID that does not match an attached IST. That could contribute
+  kernel-side evidence only with a trusted pre-death match to this worker's
+  actual attachment and validated target support; the current worker does
+  not publish such an observation to the supervisor. The source query
+  reports current handler count and a controller-specific destination, not
+  retirement of a specific PCI route allocation. `pci_device_read_irq`
+  reports assigned vectors; MSI-X enable/mask/table state reports current
+  configuration. The ICI MSI-X get/remap declarations likewise supply no
+  documented allocation-lifetime retirement receipt. In INTx mode, an empty
+  shared vector would not prove retirement of this PCI function's route
+  either. Do not equate ESRCH, zero handlers, a disabled capability, a
+  reusable IRQ, or worker reap with exact old route retirement.
+
+The immediate blocker is a supported provider that binds the exact old
+attachment and route allocation to the pinned PCI device before death and
+proves both retired afterward, or a reviewed redesign with supervised IRQ
+and route ownership and explicit teardown evidence. Until then the native
+post-reap sample stays read-only and always fences with the DMA mapping
+retained. PCI-client/DMA lifetime, native acquisition and bounded reset
+readback, authenticated replacement VERSION/ATTACH, same-FD grant and
+bounded TERM cleanup remain open. Default mount and R1 were not changed;
+recovery and fault injection remain disabled.

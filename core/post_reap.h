@@ -29,9 +29,11 @@ struct hs_reap_expected {
 struct hs_pci_readback {
   struct hs_reap_scope scope;
   struct hs_reap_target target;
-  uint64_t acquired_at, status_at, queue_at, command_at;
+  uint64_t acquired_at, decode_at, reset_at, status_at, queue_at, command_at;
   int exclusive, custody_continuous;
-  unsigned status, queue_select, queue_enable, command;
+  /* Independent config/MMIO reads, not write echoes; queue_status is
+   * device status sampled again after the queue-0 readback. */
+  unsigned decode_command, status, queue_select, queue_enable, queue_status, command;
 };
 struct hs_irq_readback {
   struct hs_reap_scope scope;
@@ -72,14 +74,20 @@ static inline unsigned hs_post_reap_check(
       !e->target.length || !e->reaped_at || e->reaped_at >= now || now > e->deadline)
     return HS_REAP_DENIED;
 
+  /* PCI Command: memory-space decode must bracket the MMIO observations;
+   * a zero-filled read with decode disabled is not evidence of reset. */
+  const unsigned memory_space = 2u, bus_master = 4u;
   unsigned bad = 0;
   if (!pci || !hs_scope_equal(e->scope, pci->scope) ||
       !hs_target_equal(&e->target, &pci->target) || pci->exclusive != 1 ||
       pci->custody_continuous != 1 ||
-      !(e->reaped_at < pci->acquired_at && pci->acquired_at < pci->status_at &&
+      !(e->reaped_at < pci->acquired_at && pci->acquired_at < pci->decode_at &&
+        pci->decode_at < pci->reset_at && pci->reset_at < pci->status_at &&
         pci->status_at < pci->queue_at && pci->queue_at < pci->command_at &&
         pci->command_at <= now) ||
-      pci->status || pci->queue_select || pci->queue_enable || (pci->command & 4u))
+      !(pci->decode_command & memory_space) || !(pci->command & memory_space) ||
+      pci->status || pci->queue_select || pci->queue_enable || pci->queue_status ||
+      (pci->command & bus_master))
     bad |= HS_PCI_UNPROVED;
   if (!irq || !hs_scope_equal(e->scope, irq->scope) ||
       !hs_target_equal(&e->target, &irq->target) ||
