@@ -5,7 +5,7 @@ from handoff_oracle import verify as verify_conformance
 from handoff_preflight import config
 from recording_transport import match_lines,redact_payload_commands
 from serial_readback import transfer,parse_readback
-import boot_handoff,offline_boot,boot_runtime
+import boot_handoff,offline_boot,boot_runtime,split_r1
 import importlib.util
 _dev_spec=importlib.util.spec_from_file_location("dev_loop",Path(__file__).with_name("dev-loop.py"));dev_loop=importlib.util.module_from_spec(_dev_spec);_dev_spec.loader.exec_module(dev_loop)
 from stock_pin import load_stock_pin,HISTORICAL_STOCK,verify_stock_files
@@ -16,6 +16,7 @@ p.add_argument('--boot-pin',type=Path)
 p.add_argument('--offline-original',type=Path,help='Original pinned disk for distinct offline-derived verification')
 p.add_argument('--dev-app',type=Path)
 p.add_argument('--dev-manifest',type=Path)
+p.add_argument('--split-r1',action='store_true',help='Admitted split mount/conformance/TERM only; no crash or recovery')
 p.add_argument('--conformance',action='store_true')
 p.add_argument('--tag',default='f0test')
 p.add_argument('--mountpoint',default='/mnt/host')
@@ -25,12 +26,20 @@ p.add_argument('--midread',action='store_true',help='Explicit diagnostic pause w
 p.add_argument('--stock-pin',type=Path,help='Strict JSON SHA256 pins for independently built stock IFS/disk')
 o=p.parse_args();config(o.tag,o.mountpoint)
 assert re.fullmatch(r'[A-Za-z0-9_-]+',o.run_id)
+if o.split_r1:
+ if not (o.conformance and o.stock_pin and o.image_kind=='stock' and not o.boot_stage and not o.midread and o.run_id=='hostshare-r1'):
+  p.error('split R1 requires conformance, explicit stock pin, fixed run ID hostshare-r1, and no other lane')
+ if not re.fullmatch(r'[0-9a-f]{40}',os.environ.get('HS_R1_ADMITTED_SHA','')):
+  p.error('split R1 requires the coordinator-admitted source SHA')
+ if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
+  p.error('split R1 must acquire the canonical shared lock itself')
 if o.conformance and o.midread:p.error('--conformance is independent of the legacy death diagnostic')
 if o.stock_pin and o.image_kind!='stock':p.error('--stock-pin requires --image-kind stock')
 if o.boot_stage and (o.image_kind!='stock' or o.midread or not o.boot_overlay):p.error('boot stages require stock, overlay and no death lane')
 if not o.boot_stage and any((o.boot_overlay,o.boot_pin,o.dev_app,o.dev_manifest)):p.error('boot-only options require boot stage')
 if o.boot_stage=='verify' and not all((o.boot_pin,o.dev_app,o.dev_manifest,o.conformance)):p.error('verify requires boot pin, built client and conformance')
 if o.offline_original and (o.boot_stage!='verify' or o.stock_pin):p.error('offline-original requires verify without stock-pin')
+if o.split_r1:os.umask(0o077)
 stock_expected=load_stock_pin(o.stock_pin) if o.stock_pin else HISTORICAL_STOCK
 root=Path(__file__).resolve().parents[1]
 base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolve()
@@ -43,6 +52,14 @@ assert h(elf)==build['elf_sha256']
 assert set(build['files'])=={str(q.relative_to(root)) for folder in ('core','native') for q in (root/folder).glob('*.[ch]')}
 for name,digest in build['files'].items():assert h(root/name)==digest,name
 assert not subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip(),'Launch requires clean checkout'
+source_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+if o.split_r1:
+ assert os.environ['HS_R1_ADMITTED_SHA']==source_sha==build.get('source_sha'),'admission/source/build mismatch'
+ assert build.get('sdk_receipt_sha256') and re.fullmatch('[0-9a-f]{64}',build['sdk_receipt_sha256']),'SDK provenance pin required'
+if o.split_r1:
+ sdk_receipt=Path(os.environ['HS_BUILD_MANIFEST']).with_name('sdk-provenance.txt')
+ assert sdk_receipt.is_file() and not sdk_receipt.is_symlink()
+ assert h(sdk_receipt)==build['sdk_receipt_sha256'],'SDK provenance digest mismatch'
 assert all(q.is_file() and not q.is_symlink() for q in (elf,image,disk)),'regular artifact files required'
 vendor=json.loads((root/'tools/recording_transport/PIN.json').read_text())
 assert h(root/'tools/recording_transport/__init__.py')==vendor['sha256'],'shared transport vendor mismatch'
@@ -94,6 +111,8 @@ if o.boot_stage:
 args+=['-nic','none','-device','virtio-rng-pci'] if o.image_kind=='stock' else ['-nic','user,model=virtio-net-pci']
 args+=['-fsdev','local,id=f0,path='+str(corpus)+',security_model=none,readonly=on','-device','virtio-9p-pci,fsdev=f0,mount_tag='+o.tag+',disable-legacy=on']
 report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v1','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':60,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
+if o.split_r1:
+ report.update(lane='R1_SPLIT_NORMAL_ONLY',sdk_receipt_sha256=build['sdk_receipt_sha256'],recovery_tested=False)
 (out/'started.json').write_text(json.dumps(report,indent=2)+'\n')
 rawpath=root/'.local'/('suite-'+o.run_id+'-raw.bin')
 # Private append-only RX/TX events may contain OWN ELF bytes. Never publish these.
@@ -191,6 +210,33 @@ try:
   text=save('boot-seal',command('umount /boot; echo BOOT_SEAL_RC=$?; echo BOOT_SEAL_DONE','BOOT_SEAL_DONE'))
   if rc(text,'BOOT_SEAL_RC')!=0:raise RuntimeError('boot filesystem not sealed')
   report['status']='PASS_BOOT_PREPARED'
+ elif o.split_r1:
+  log=guest+'/split.log'
+  text=save('split-start',command(app+' --tag '+o.tag+' --mountpoint '+o.mountpoint+' --pci-line --mount-split > '+log+' 2>&1 & HS_PID=$!; echo BACKEND_PID=$HS_PID; sleep 3; cat '+log+'; echo SPLIT_START_DONE','SPLIT_START_DONE'))
+  backend=boot_runtime.status(text,'BACKEND_PID')
+  front=split_r1.frontend_pid(text,backend,o.mountpoint)
+  report['split']={'frontend_pid':front,'backend_pid':backend,'generation':1,'mapping_and_privilege_gates':True}
+  try:
+   expected=manifest['1MiB']
+   text=save('checksum-1MiB',command(app+' --checksum /mnt/host/1MiB; echo CHECK_RC=$?; echo CHECK_DONE','CHECK_DONE',240))
+   expected_line=f"HOSTSHARE CHECKSUM {expected['posix_cksum']} 1048576 {o.mountpoint}/1MiB"
+   assert text.splitlines().count(expected_line)==1 and boot_runtime.status(text,'CHECK_RC')==0,'independent host/guest 1 MiB checksum mismatch'
+   report['checksum_1MiB']={'passed':True,'posix_cksum':expected['posix_cksum'],'bytes':1048576,'fixture_sha256':expected['sha256']}
+   before={str(q.relative_to(corpus)):h(q) for q in corpus.rglob('*') if q.is_file()}
+   text=save('conformance',command(app+' --conformance '+o.mountpoint+'; echo CONFORMANCE_RC=$?; echo CONFORMANCE_DONE','CONFORMANCE_DONE',240))
+   report['conformance']=verify_conformance(text,corpus)
+   assert boot_runtime.status(text,'CONFORMANCE_RC')==0
+   assert before=={str(q.relative_to(corpus)):h(q) for q in corpus.rglob('*') if q.is_file()},'conformance changed host corpus'
+   report['conformance']['passed']=True
+  finally:
+   report['normal_stop']={'passed':False}
+   try:
+    text=save('normal-stop',command(split_r1.stop_command(front,backend,o.mountpoint,log),'SPLIT_STOP_DONE',30))
+    report['normal_stop']['passed']=split_r1.verify_stop(text)
+   except Exception as stop_error:
+    report['normal_stop']['error']=repr(stop_error)
+  assert report['normal_stop']['passed'],'split TERM detach gate failed'
+  report['status']='PASS_SPLIT_R1'
  else:
   with boot_runtime.detach_after_pid(report,lambda:save('normal-stop',command(boot_runtime.stop_command(o.mountpoint),'NORMAL_STOP_DONE',30))):
    if o.boot_stage=='verify':
@@ -265,6 +311,7 @@ try:
   if o.midread and not report['midread']['passed']:report['blocker']='Pending-read death did not produce observed n=-1 errno=EIO; actual result retained, no translation/inference.'
 except Exception as e:
  report['error']=repr(e)
+ report['error_type']=type(e).__name__
  report['requested_gates']=boot_runtime.requested_gates(report,o.conformance,o.boot_stage=='verify')
 finally:
  r.terminate()
@@ -283,6 +330,14 @@ finally:
  if binary_window is not None:del serial[binary_window:];serial.extend(b'[FAILED ELF READBACK REDACTED]\n')
  (out/'serial.txt').write_text(redact_payload_commands(serial.decode(errors='replace')))
  (out/'memory.jsonl').write_text(''.join(json.dumps(v)+'\n' for v in samples))
+ if o.split_r1:
+  public_keys=('lane','status','error_type','source_sha','elf_sha256','image_sha256','disk_sha256',
+               'sdk_receipt_sha256','recovery_tested','caps','nice','memory_peak','memory_events',
+               'native_copy_byte_exact','split','checksum_1MiB','qemu_exit_rc','stopped_reaped')
+  public={key:report[key] for key in public_keys if key in report}
+  for gate in ('conformance','normal_stop'):
+   public[gate]=report.get(gate,{}).get('passed',False)
+  (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
  (out/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report),flush=True)
-raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED') else 1)
+raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1') else 1)

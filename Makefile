@@ -20,6 +20,7 @@ host-check:
 	sh -n tools/run-native-readonly.sh
 	$(PYTHON) -B tools/run-native-readonly.py --help >/dev/null
 	sh -n tools/run-native-suite.sh
+	bash -n tools/build-split-r1.sh
 	$(PYTHON) -B tools/run-native-suite.py --help >/dev/null
 	git diff --check
 

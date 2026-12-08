@@ -151,6 +151,7 @@ static int split_frontend(const struct hs_options *options, const struct adapter
           !split_rpc(100, HS_NOTAG, version, sizeof version, 101, &f) &&
           get32(f.body) == HS_IPC_MSIZE &&
           !split_rpc(104, 1, attach, sizeof attach, 105, &f)) {
+        puts("HOSTSHARE SPLIT_DMA matching_contiguous_extent=16384");
         printf("HOSTSHARE SPLIT_FRONTEND pid=%ld backend=%ld generation=1\n",
                (long)getpid(), (long)backend);
         rc = serve_mount(NULL, 1, options->mountpoint);
@@ -488,6 +489,8 @@ done:
     for (;;)
       pause();
   }
+  if (a.interrupt >= 0 && a.split_backend)
+    puts("HOSTSHARE SPLIT_IRQ detached");
   if (menabled && !a.privileges_reduced &&
       pci_device_cfg_cap_disable(h, pci_reqType_e_UNSPECIFIED, mcap) != PCI_ERR_OK && a.split_backend)
     rc = 1;

@@ -54,6 +54,8 @@ do not run the mid-RPC kill gate.
 
 ## Native split candidate and R1 admission gate
 
+See the [R1 operator runbook](R1_SPLIT_RUNBOOK.md) for the pinned build and target commands.
+
 `--mount-split` is opt-in; the default mount is unchanged. The privileged
 backend and forked frontend both hold the shared physical allocation. Only
 the backend maps PCI BARs and manages the queue/IRQ. The frontend checks

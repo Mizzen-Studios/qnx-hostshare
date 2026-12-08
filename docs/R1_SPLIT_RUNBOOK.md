@@ -1,0 +1,74 @@
+# HostShare R1: split mount and normal detach
+
+**NOT RUN.** R1 is the first of three coordinated HostShare milestones. This
+lane exercises one target boot, no crash, respawn, remount, or active-DMA kill.
+The installed-SDK builder needs separate explicit admission and is stopped
+and reaped before the target lease. Keep the lock reserved for CANopy until
+the coordinator releases it. Never queue a job while waiting.
+
+## After the coordinator admits the pinned SHA and builder
+
+From the clean checkout, stage tracked source into a fresh private directory
+on the existing SDK builder's shared drive. Its host directory must be new;
+use the corresponding guest path under `/mnt/host`.
+
+```sh
+test "$(git rev-parse HEAD)" = "${HS_R1_ADMITTED_SHA:?}"
+test -z "$(git status --porcelain)"
+mkdir "$STAGE"
+git archive "$HS_R1_ADMITTED_SHA" | tar -xf - -C "$STAGE"
+printf '%s\n' "$HS_R1_ADMITTED_SHA" > "$STAGE/R1_SOURCE_SHA"
+```
+
+Run this command **inside** the existing licensed Linux SDK builder via its
+admitted owner (not in the QNX target or on the Gateway):
+
+```sh
+HS_R1_ADMITTED_SHA="$ADMITTED_SHA" HS_R1_SDK_OWNER=admitted-builder \
+  bash "${GUEST_STAGE}/tools/build-split-r1.sh" "$GUEST_STAGE" "$GUEST_OUT"
+```
+
+The owner must hold `/home/ubuntu/qnx-host/native-test.lock` through builder
+shutdown/reap. Use its existing capped 1 vCPU, 1024 MiB guest, CPU 100%, nice 15,
+TCG 256 MiB, 2 GiB cgroup, zero swap and 64 MiB reserve; no SDK install,
+login, image rebuild, or network. Verify the caps and preserve the builder
+receipt before using the ELF. If compile fails, do not boot the target.
+
+## After separate target admission and builder reap
+
+Set `HS_ELF` to the builder's `qnx_hostshare`, `HS_BUILD_MANIFEST` to its
+`build.json` (with adjacent `sdk-provenance.txt`), and `HS_IFS`/`HS_DISK` to the
+existing untouched stock pair. Host verification matched these exact pins:
+
+```json
+{
+  "ifs.bin": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk-qemu": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532"
+}
+```
+
+Save the pin JSON in a private local file; run once from the clean checkout:
+
+```sh
+HS_LOCK=/home/ubuntu/qnx-host/native-test.lock \
+HS_R1_ADMITTED_SHA="$ADMITTED_SHA" \
+HS_ELF="$ELF" HS_BUILD_MANIFEST="$MANIFEST" HS_IFS="$IFS_IMAGE" HS_DISK="$DISK_IMAGE" \
+  tools/run-native-suite.sh --split-r1 --image-kind stock --stock-pin "$PIN" \
+  --run-id hostshare-r1 --tag f0test --mountpoint /mnt/host --conformance
+```
+
+Target cap: 512 MiB guest, 1 vCPU, same 2 GiB host scope, swap 0 and 64 MiB
+reserve. It uses a snapshot disk and no NIC; refuses foreign QEMU, pending
+SDK jobs, unpinned artifacts and dirty source. After byte-exact ELF transfer,
+it starts the split mount directly (no preceding PCI probe), checks the
+frontend/backend IDs, privileges and matching contiguous DMA extent, then
+compares the full 1 MiB guest checksum to host `cksum` and runs the conformance
+oracle. Once PIDs are validated, the runner attempts normal frontend TERM even
+if a client gate fails. PASS requires both PIDs and the mount path gone, reset
+and IRQ/PCI teardown markers, unchanged base images, and QEMU stopped/reaped.
+Do not retry R1 or delete its receipt directory without coordinator review.
+
+Retain private builder/serial artifacts locally. For an admitted target launch,
+the allowlisted `receipt-sanitized.json` records digest bindings, gate outcomes,
+caps and reap status, without payloads, local paths or raw logs. Preserve a
+separate sanitized failure note if preflight fails before launch.
