@@ -544,3 +544,25 @@ source-only native ownership split and its isolation, idle, identity, same-FD
 and teardown evidence plan. No native source, run flags, default/R1 behavior
 or receipts changed here. Native restart, fault injection and replay remain
 disabled; no SDK build, guest or lease was used.
+
+### Current approved R2 scope
+
+**between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive**
+
+This supersedes earlier R2 proposals above. Do not exercise transport-owner
+death, mid-request replay, or IRQ/MSI-X release after owner death. R1 and its
+receipts are unchanged. `--mount-stable-worker` is an unbuilt native candidate:
+the owner starts an unprivileged factory before allocating DMA or acquiring
+PCI/IRQ state. Private sockets carry copied validation requests. A blocked
+SIGUSR1 is consumed by the owner only at the dispatch boundary; it checks ring
+indices and peer state before asking the factory to kill/reap/replace its
+worker. The frontend connection, 9P session, and queue remain unchanged.
+A failed worker gate fences the peer. Worker epochs are separate from the
+unchanged 9P session generation.
+
+The host C test runs 20 replacements and checks validated IPC before and after
+each change. The native admission still needs a same-open-descriptor checksum
+and offset transcript, proof of both PID custody and idle indices on every
+replacement, conformance, and normal TERM cleanup. One remaining QEMU run only,
+after coordinator handoff and review. Combine F2 only if ready by Dec 10,
+18:00 UK; otherwise use that slot for R2 alone.

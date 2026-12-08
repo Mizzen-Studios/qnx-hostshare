@@ -107,6 +107,26 @@ static int split_backend_loop(struct adapter *a) {
         return 1;
       }
     }
+    if (rpc_worker.fd >= 0) {
+      const struct timespec zero = {0, 0};
+      int sig = sigtimedwait(&worker_rotate_signals, NULL, &zero);
+      if (sig == SIGUSR1) {
+        __sync_synchronize();
+        uint16_t avail = r16(a->dma + 130), used = r16(a->dma + 4098);
+        pid_t old = rpc_worker.worker;
+        if (peer.fenced || a->avail != avail || a->used != used || avail != used ||
+            hs_worker_rotate(&rpc_worker)) {
+          peer.fenced = 1;
+          puts("HOSTSHARE R2 FENCED");
+        } else {
+          printf("HOSTSHARE R2 scope=%s owner=%ld old=%ld worker=%ld epoch=%llu serial=%llu avail=%u used=%u\n",
+                 HS_R2_SCOPE, (long)getpid(), (long)old, (long)rpc_worker.worker,
+                 (unsigned long long)rpc_worker.epoch, (unsigned long long)peer.serial, avail, used);
+        }
+      } else if (errno != EAGAIN && errno != EINTR) {
+        peer.fenced = 1;
+      }
+    }
     uint64_t timeout = UINT64_C(200000000);
     if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0)
       return 1;
@@ -141,6 +161,12 @@ static int split_backend_loop(struct adapter *a) {
     size_t n;
     if (info.msglen != info.srcmsglen ||
         hs_backend_accept(&peer, request, (size_t)info.msglen, &f, &reply_kind)) {
+      MsgError(id, EIO);
+      continue;
+    }
+    if (rpc_worker.fd >= 0 &&
+        hs_worker_validate(&rpc_worker, request, (size_t)info.msglen, peer.generation, peer.serial)) {
+      peer.fenced = 1;
       MsgError(id, EIO);
       continue;
     }

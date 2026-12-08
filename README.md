@@ -72,3 +72,8 @@ The QNX resource manager exposes read-only host files via virtio-9p, PCI and int
 ## How we used AI
 
 Developed with an AI coding agent under human direction: implementation, tests, documentation and evidence review were AI-assisted. HOST checks and recorded native receipts support only their stated scope; AI output is not independent human learner validation, attestation or QNX acceptance.
+
+**December R2 scope (host-tested components; QNX not verified):**
+between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive.
+This excludes transport-owner death, mid-request replay, and IRQ/MSI-X release
+after owner death.

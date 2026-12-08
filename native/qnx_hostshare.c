@@ -113,9 +113,24 @@ static int exchange(struct adapter *a, uint8_t type, uint16_t tag, const uint8_t
   printf("HOSTSHARE IRQ_PULSE type=%u reply=%u bytes=%u\n", type, frame->kind, count);
   return 0;
 }
+#include "rpc_worker.h"
+static struct hs_worker_link rpc_worker = {.fd = -1};
+static sigset_t worker_rotate_signals;
 #include "hostshare_supervisor.h"
 #include "hostshare_split.h"
 #include "hostshare_mount.h"
+
+/* The disposable worker factory forks before any DMA, BAR, PCI or IRQ setup. */
+static int isolate_rpc_factory(void) {
+  unsigned deny = PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK;
+  if (ThreadCtl(_NTO_TCTL_IO_LEVEL, (void *)(uintptr_t)_NTO_IO_LEVEL_NONE) < 0 ||
+      procmgr_ability(0, deny | PROCMGR_AID_IO, deny | PROCMGR_AID_MEM_PHYS,
+                      deny | PROCMGR_AID_INTERRUPT, deny | PROCMGR_AID_PATHSPACE,
+                      PROCMGR_AID_EOL) < 0 || setgroups(0, NULL) < 0 ||
+      setgid(65534) < 0 || setuid(65534) < 0)
+    return -1;
+  return getuid() == 65534 && geteuid() == 65534 && getgid() == 65534 ? 0 : -1;
+}
 
 /* Full reset with explicit queue-0 readback, before touching ring memory.
  * This is a device-side gate; it cannot prove old process or IRQ ownership. */
@@ -259,6 +274,16 @@ int main(int argc, char **argv) {
   pci_bdf_t bdf = PCI_BDF_NONE;
   int ready[2] = {-1, -1};
   struct split_identity pinned;
+  if (options.stable_worker) {
+    signal(SIGPIPE, SIG_IGN);
+    sigemptyset(&worker_rotate_signals);
+    sigaddset(&worker_rotate_signals, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &worker_rotate_signals, NULL) ||
+        hs_worker_open(&rpc_worker, isolate_rpc_factory))
+      goto done;
+    printf("HOSTSHARE R2 scope=%s owner=%ld worker=%ld epoch=1\n",
+           HS_R2_SCOPE, (long)getpid(), (long)rpc_worker.worker);
+  }
   if (options.split) {
     a.dma = mmap(NULL, SPLIT_DMA_SIZE, PROT_READ | PROT_WRITE | PROT_NOCACHE,
                  MAP_SHARED | MAP_ANON | MAP_PHYS, NOFD, 0);
@@ -284,6 +309,8 @@ int main(int argc, char **argv) {
       if (split.frontend < 0)
         goto done;
       if (!split.frontend) {
+        if (rpc_worker.fd >= 0)
+          close(rpc_worker.fd);
         close(ready[1]);
         _exit(split_frontend(&options, &a, backend, ready[0]));
       }
@@ -533,6 +560,8 @@ int main(int argc, char **argv) {
     goto done;
   rc = 0;
 done:
+  if (hs_worker_close(&rpc_worker))
+    rc = 1;
   if (a.common && !a.split_backend) {
     a.common[20] = 0;
     __sync_synchronize();
