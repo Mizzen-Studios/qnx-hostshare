@@ -196,3 +196,74 @@ replacement, or replay. The changes above have not been built or booted on QNX.
    queue and bus master disabled, IRQ detached, and all processes reaped.
    Stop at the first failed or missing gate, preserve sanitized receipts for
    passes and failures, and stop/reap the guest before releasing the lease.
+
+## Between-RPC harness — host checkpoint and native wiring requirements
+
+The next target case is **one worker death after a completed read and before
+the next read on the same open file description**. A pass would cover only
+this boundary. The source above is still not a launch candidate.
+
+**Source review.** In `native/hostshare_supervisor.h`, the supervisor forks
+before BAR/IRQ/channel setup and waits for one exact child. It does not
+own the frontend, participate in frontend request admission, or retain the
+worker's IRQ attachment identity. In `native/hostshare_split.h` the frontend
+is still the worker's child; `split_backend_present` will reject the orphan's
+old endpoint. That check must not be weakened for R1. For a future supervised
+mode, give the frontend a lifetime independent of the worker and require a
+supervisor-authenticated endpoint and generation change. Review QNX mapping
+inheritance and PCI client initialization across fork explicitly. Neither
+the present exact reap nor successful initial reset validates on-death IRQ
+detach, cleanup, or replacement.
+
+**Synchronized barrier.** Use a private control path separate from mount
+requests. Bind all acknowledgments to one attempt ID, frontend and worker
+identities, and current generation. A single-threaded probe opens once and
+reads a known nonzero prefix, compares independent fixture bytes, then
+signals READY on its control pipe. READY commits the probe to no more mount
+calls until grant; it does not prove the frontend or worker is idle. Close
+frontend admission at the dispatcher (including open/close/stat and
+background traffic); wait for existing handlers, queued mount work and
+outstanding `MsgSend` calls to drain. Then ask the worker to park at the
+backend dispatch boundary after its final `MsgReply`, not from inside
+`exchange`. Under the closed admission gate, snapshot the submitted/available,
+device used and worker-consumed indices with the queue's memory ordering;
+require all three equal and zero pending frontend IPC. Counter equality
+alone is not proof. The worker must be unable to submit after acknowledging
+the barrier. Do not wait on a sleep, scrape stdout as authority, or enqueue
+the barrier behind a possibly blocked mount RPC. Hold mount admission closed
+through kill, exact reap and replacement admission, with deadlines for
+every phase. Reject concurrent traffic, stale/duplicate evidence and timeout.
+
+**Proof and release.** The supervisor alone signals its recorded child while
+the barrier is held and verifies terminal SIGKILL from its exact-child wait.
+It independently verifies continuous DMA custody, exclusive PCI ownership and
+matching device/physical extent, proves old IRQ/MSI-X teardown, and records
+ordered device status, queue-disabled and bus-master-off readback before
+ring reuse. Require an authenticated new worker/epoch and successful
+VERSION/ATTACH before publishing the endpoint and granting the reader.
+Evidence needs the underlying observations (old attachment/device identity,
+readbacks and their timestamps), not merely a worker assertion or flags copied
+from the model. No grant on missing proof; fence, leave DMA pinned, record the
+failure and stop/reap the guest through the coordinated cleanup path.
+
+**Same-open-FD check.** Use distinct expected slices prepared from the pinned
+host corpus; do not calculate the expected bytes by reading the mount. Keep
+one descriptor open, with no dup/seek/reopen or stdio read-ahead. Grant one
+ordinary sequential read and require its exact length and bytes; also collect
+the unchanged frontend/OCB identity, rewalk/lopen qid and next Tread offset in
+the new generation. A matching suffix alone is not proof that the correct
+remote file or offset was used. Set native IPC/read deadlines independently
+of the control-pipe grant deadline. Check full conformance/checksums outside
+the protected interval. Record sanitized evidence including phase order,
+monotonic times, exact build and fixture provenance, offsets and result.
+Preserve existing R1 and failed receipts unchanged.
+
+`src/hostshare/idle_acceptance.py` models one-shot evidence ordering and the
+READY/grant reader using real host FDs. Host tests replace the pathname while
+the reader waits to distinguish an open descriptor from a reopen, check that
+denial/EOF/timeout cannot cause a second read, and remove each proof field to
+check fail-closed behavior. These tests inject observations; they cannot
+authenticate QNX events, prove IRQ ownership, or authorize signaling/reset.
+Native dispatcher and worker parking, independent ownership measurements,
+replacement, and normal TERM cleanup remain unwired. No SDK/build/guest or
+lease is requested for this checkpoint, and in-flight replay stays disabled.
