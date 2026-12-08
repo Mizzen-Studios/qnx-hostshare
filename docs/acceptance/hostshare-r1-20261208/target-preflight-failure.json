@@ -1,0 +1,50 @@
+{
+  "lane": "R1_SPLIT_NORMAL_ONLY",
+  "status": "FAIL_PREFLIGHT_TARGET_NOT_RUN",
+  "source_sha": "a8043d47bd6cf936921ede658a928600c935c99e",
+  "retained_artifact_admission": {
+    "explicit_coordinator_exception_for_this_target_only": true,
+    "basis": "Completed compile and verified artifact bindings are separate from the failed clean SDK shutdown gate.",
+    "original_builder_receipt": "builder-failure.json",
+    "original_builder_receipt_commit": "784afdf63ba4f9b7e1b49121ecf64a8549dbe5a1",
+    "original_builder_status": "FAIL",
+    "elf_sha256": "425cb6e1c9e175c76cf8e1271bb96c822d8376160b1db8f962e200b23e7743f7",
+    "build_manifest_sha256": "954367004933edcb43179b768079b31f3d623c5160bbd800e396c80329f373c4",
+    "sdk_receipt_sha256": "cead2840b365d89a57f5a06a388a7bc3e5e5a8283199097fec1d44f470a4caee",
+    "sdk_tool_hashes_builder_recorded_only": true
+  },
+  "preflight": {
+    "archived_regular_files_verified_in_stage_and_checkout": 562,
+    "archived_symlinks_verified_in_stage_and_checkout": 27,
+    "manifest_source_files_verified": 11,
+    "recipe_makefile_digest_matched": true,
+    "clean_detached_pinned_checkout": true,
+    "stock_ifs_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+    "stock_disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+    "failed_gate": "documented_direct_runner_invocation",
+    "tracked_runner_mode": "100644",
+    "launcher_exit_rc": 126,
+    "launcher_observation": "env: ‘tools/run-native-suite.sh’: Permission denied",
+    "capped_runner_started": false
+  },
+  "new_builder_boots": 0,
+  "new_builds": 0,
+  "target_launch_attempts": 1,
+  "target_boots": 0,
+  "retries": 0,
+  "native_gates": {
+    "split_mount_privilege_dma_identity": "NOT_RUN",
+    "independent_1_mib_checksum": "NOT_RUN",
+    "conformance": "NOT_RUN",
+    "normal_term_detach": "NOT_RUN"
+  },
+  "crash_or_recovery_tested": false,
+  "cleanup": {
+    "canonical_lease_acquirable_before_and_after": true,
+    "target_runner_lease_acquired": false,
+    "cleanup_probe_released_lease": true,
+    "qemu_census_empty": true,
+    "pending_sdk_queue_empty": true,
+    "reap_required": false
+  }
+}
