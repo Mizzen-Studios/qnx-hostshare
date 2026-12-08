@@ -19,7 +19,7 @@ int main(int argc,char **argv){return argc==2?mount_checksum(argv[1]):2;}
 #endif
 
 /* Observe actual POSIX read result after server death; never translate errno. */
-#if !defined(CHECKSUM_STANDALONE) && !defined(SAME_FD_STANDALONE)
+#if !defined(CHECKSUM_STANDALONE) && !defined(SAME_FD_STANDALONE) && !defined(CONFIG_RELOAD_STANDALONE)
 #include <sys/neutrino.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -117,4 +117,71 @@ done:
 
 #ifdef SAME_FD_STANDALONE
 int main(int argc, char **argv) { return argc == 3 ? mount_same_fd(argv[1], argv[2]) : 2; }
+#endif
+
+#include <sys/select.h>
+
+static int config_ready(int fd, unsigned seconds) {
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(fd, &fds);
+  struct timeval timeout = {.tv_sec = seconds};
+  int n = select(fd + 1, &fds, NULL, NULL, &timeout);
+  return n < 0 ? -1 : !!(n && FD_ISSET(fd, &fds));
+}
+
+/* Reload from a separate descriptor after each notification. Small synthetic
+ * config only; an oversized, failed or missing read cannot become a receipt. */
+static int config_crc(const char *path, uint32_t *crc, uint64_t *size) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  unsigned char buf[4096];
+  *size = 0;
+  *crc = 0;
+  int rc = -1;
+  for (;;) {
+    ssize_t n = read(fd, buf, sizeof buf);
+    if (n < 0 || *size + (size_t)n > 65536)
+      break;
+    if (!n) {
+      *crc = finish_crc(*crc, *size);
+      rc = 0;
+      break;
+    }
+    for (ssize_t i = 0; i < n; ++i)
+      *crc = step(*crc, buf[i]);
+    *size += (size_t)n;
+  }
+  return close(fd) ? -1 : rc;
+}
+
+int mount_reload_config(const char *path) {
+  int fd = open(path, O_RDONLY);
+  if (fd < 0)
+    return 1;
+  int rc = 1;
+  uint32_t crc;
+  uint64_t size;
+  setvbuf(stdout, NULL, _IONBF, 0);
+  if (fd >= FD_SETSIZE || config_crc(path, &crc, &size))
+    goto done;
+  printf("HOSTSHARE F2 BASELINE crc=%" PRIu32 " bytes=%" PRIu64 "\n", crc, size);
+  for (int i = 1; i <= 5; ++i) {
+    unsigned char ignored;
+    if (config_ready(fd, 30) != 1 || config_crc(path, &crc, &size) ||
+        read(fd, &ignored, 1) < 0)
+      goto done;
+    printf("HOSTSHARE F2 RELOAD edit=%d crc=%" PRIu32 " bytes=%" PRIu64 "\n", i, crc, size);
+  }
+  if (config_ready(fd, 30) != 0)
+    goto done;
+  puts("HOSTSHARE F2 QUIET seconds=30");
+  rc = 0;
+done:
+  return close(fd) ? 1 : rc;
+}
+
+#ifdef CONFIG_RELOAD_STANDALONE
+int main(int argc, char **argv) { return argc == 2 ? mount_reload_config(argv[1]) : 2; }
 #endif

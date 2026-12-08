@@ -7,6 +7,7 @@
 #include <signal.h>
 #include <grp.h>
 #include <sys/procmgr.h>
+#include "change_watch.h"
 static uint64_t get64(const uint8_t *p) { return get32(p) | ((uint64_t)get32(p + 4) << 32); }
 static void put64(uint8_t *p, uint64_t n) {
   le32(p, n);
@@ -16,8 +17,13 @@ struct mount_attr {
   iofunc_attr_t base;
   uint32_t fid;
   struct hs_read_handle replay;
+  iofunc_notify_t notify[3];
+  struct hs_watch watch;
+  int watch_config;
 };
 static struct adapter *mount_adapter;
+static int mount_watch_config;
+static struct mount_attr *config_watch; /* Only one watching open; reload uses another FD. */
 /* Diagnostic scheduling window, disabled normally; no DMA submitted during pause. */
 static int mount_pause_read;
 static uint32_t next_fid = 2;
@@ -120,6 +126,61 @@ static int getattr_fid(uint32_t fid, struct hs_frame *frame) {
   put64(b + 4, UINT64_C(0x7ff));
   return rpc(24, b, sizeof b, 25, frame);
 }
+static int watch_sample(struct mount_attr *a, const uint8_t *body) {
+  struct hs_watch_stamp stamp = {
+    .path = get64(body + 13), .version = get32(body + 9),
+    .size = get64(body + 49), .mtime_sec = get64(body + 81),
+    .mtime_nsec = (uint32_t)get64(body + 89),
+  };
+  return hs_watch_sample(&a->watch, (get64(body) & 0x240) == 0x240 &&
+                         get64(body + 89) < 1000000000, stamp);
+}
+
+static void watch_tick(void) {
+  struct mount_attr *a = config_watch;
+  uint64_t now;
+  if (!a || a->watch.pending || split_idle_now(&now) || !hs_watch_tick(&a->watch, now))
+    return;
+  struct hs_frame f;
+  if (getattr_fid(a->fid, &f) == EOK && watch_sample(a, f.body)) {
+    /* Keep level-ready until the client acknowledges via a read on this FD.
+     * This also covers select implementations that check readiness after a pulse. */
+    a->watch.armed = 0;
+    iofunc_notify_trigger(a->notify, 1, IOFUNC_NOTIFY_INPUT);
+  }
+}
+
+static int mount_config_notify(resmgr_context_t *ctp, io_notify_t *msg, iofunc_ocb_t *ocb) {
+  struct mount_attr *a = (struct mount_attr *)ocb->attr;
+  if (!a->watch_config)
+    return ENOSYS;
+  if (config_watch && config_watch != a)
+    return EBUSY;
+  if (!a->watch.initialized)
+    return EIO;
+  uint64_t now;
+  if (split_idle_now(&now))
+    return EIO;
+  int armed = 0;
+  int result = iofunc_notify(ctp, msg, a->notify,
+                            a->watch.pending ? _NOTIFY_COND_INPUT : 0, NULL, &armed);
+  if (armed && !a->watch.armed) {
+    config_watch = a;
+    hs_watch_arm(&a->watch, now);
+    puts("HOSTSHARE F2 CONFIG_ARMED");
+  }
+  return result;
+}
+
+static int mount_config_close_dup(resmgr_context_t *ctp, io_close_t *msg, iofunc_ocb_t *ocb) {
+  struct mount_attr *a = (struct mount_attr *)ocb->attr;
+  if (a->watch_config) {
+    iofunc_notify_remove(ctp, a->notify);
+    a->watch.armed = 0;
+  }
+  return iofunc_close_dup_default(ctp, msg, ocb);
+}
+
 static void refresh_metadata(iofunc_attr_t *attr, const uint8_t *body) {
   const uint64_t valid = get64(body);
   attr->inode = (ino_t)get64(body + 13); /* qid.path */
@@ -182,6 +243,11 @@ static int mount_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *ha
   iofunc_attr_init(&a->base, (mode & S_IFMT) | (S_ISDIR(mode) ? 0555 : 0444), NULL, NULL);
   refresh_metadata(&a->base, f.body);
   a->fid = fid;
+  if (mount_watch_config && S_ISREG(mode) && !strcmp(msg->connect.path, "config.txt")) {
+    a->watch_config = 1;
+    IOFUNC_NOTIFY_INIT(a->notify);
+    watch_sample(a, f.body);
+  }
   if (!mount_adapter) {
     a->replay.generation = split.state.generation;
     strcpy(a->replay.path, msg->connect.path);
@@ -239,6 +305,8 @@ static int mount_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) 
       return e;
     ocb->offset = (off_t)a->replay.offset;
     _IO_SET_READ_NBYTES(ctp, n);
+    if (a == config_watch)
+      a->watch.pending = 0;
     return _RESMGR_PTR(ctp, mount_reply, n);
   }
   if (!mount_adapter && a->replay.generation != split.state.generation)
@@ -281,10 +349,17 @@ static int mount_read(resmgr_context_t *ctp, io_read_t *msg, iofunc_ocb_t *ocb) 
     ocb->offset += n;
   }
   _IO_SET_READ_NBYTES(ctp, n);
+  if (a == config_watch)
+    a->watch.pending = 0;
   return _RESMGR_PTR(ctp, mount_reply, n);
 }
 static int mount_close(resmgr_context_t *ctp, void *reserved, iofunc_ocb_t *ocb) {
   struct mount_attr *a = (struct mount_attr *)ocb->attr;
+  if (a->watch_config) {
+    iofunc_notify_remove(NULL, a->notify);
+    if (a == config_watch)
+      config_watch = NULL;
+  }
   if (mount_adapter || a->replay.generation == split.state.generation)
     clunk(a->fid);
   int e = iofunc_close_ocb_default(ctp, reserved, ocb);
@@ -362,10 +437,11 @@ static int mountpoint_available(const char *mountpoint) {
     }
   return 0;
 }
-static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
+static int serve_mount(struct adapter *a, int drop, const char *mountpoint, int watch_config) {
   if (mountpoint_available(mountpoint))
     return 1;
   mount_adapter = a;
+  mount_watch_config = watch_config;
   dispatch_t *dpp = dispatch_create();
   if (!dpp) {
     perror("dispatch_create");
@@ -384,6 +460,10 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
   io.stat = mount_stat;
   io.write = mount_write;
   io.close_ocb = mount_close;
+  if (mount_watch_config) {
+    io.notify = mount_config_notify;
+    io.close_dup = mount_config_close_dup;
+  }
   iofunc_attr_init(&root, S_IFDIR | 0555, NULL, NULL);
   r.nparts_max = 1;
   r.msg_max_size = 8192;
@@ -426,7 +506,10 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
     /* A receive timeout counts as a drain observation only if the gate
      * was already closed before entering dispatch_block. */
     int draining = split_idle && hs_idle_phase(split_idle) == HS_DRAIN;
-    uint64_t timeout = UINT64_C(500000000);
+    if (mount_watch_config)
+      watch_tick();
+    uint64_t timeout = config_watch && config_watch->watch.armed ?
+                       UINT64_C(100000000) : UINT64_C(500000000);
     if (TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &timeout, NULL) < 0) {
       result = 1;
       break;
@@ -442,6 +525,8 @@ static int serve_mount(struct adapter *a, int drop, const char *mountpoint) {
       break;
     }
     ctp = next;
+    if (mount_watch_config && ctp->message_context.rcvid < 0)
+      continue;
     if (split_idle) {
       int rcvid = ctp->message_context.rcvid;
       if (rcvid < 0) {

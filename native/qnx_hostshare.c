@@ -207,7 +207,7 @@ static int split_frontend(const struct hs_options *options, const struct adapter
         puts("HOSTSHARE SPLIT_DMA matching_contiguous_extent=16384");
         printf("HOSTSHARE SPLIT_FRONTEND pid=%ld backend=%ld generation=1\n",
                (long)getpid(), (long)backend);
-        rc = serve_mount(NULL, 1, options->mountpoint);
+        rc = serve_mount(NULL, 1, options->mountpoint, options->watch_config);
       }
       if (split_idle) {
         hs_idle_fence(split_idle);
@@ -233,6 +233,7 @@ static int split_frontend(const struct hs_options *options, const struct adapter
 int mount_conformance(const char *path);
 int mount_checksum(const char *path);
 int mount_read_once(const char *path);
+int mount_reload_config(const char *path);
 int mount_same_fd(const char *path, const char *grant);
 int main(int argc, char **argv) {
   if (argc == 3 && !strcmp(argv[1], "--conformance"))
@@ -241,6 +242,8 @@ int main(int argc, char **argv) {
     return mount_checksum(argv[2]);
   if (argc == 3 && !strcmp(argv[1], "--read-once"))
     return mount_read_once(argv[2]);
+  if (argc == 3 && !strcmp(argv[1], "--reload-config"))
+    return mount_reload_config(argv[2]);
   if (argc == 4 && !strcmp(argv[1], "--same-fd"))
     return mount_same_fd(argv[2], argv[3]);
   struct hs_options options;
@@ -531,7 +534,7 @@ int main(int argc, char **argv) {
     goto done;
   if (options.mount) {
     mount_pause_read = options.pause;
-    rc = serve_mount(&a, options.drop, options.mountpoint);
+    rc = serve_mount(&a, options.drop, options.mountpoint, options.watch_config);
     goto done;
   }
   memset(body, 0, sizeof body);
