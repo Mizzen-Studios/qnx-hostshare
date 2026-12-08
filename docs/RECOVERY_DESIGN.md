@@ -264,6 +264,73 @@ the reader waits to distinguish an open descriptor from a reopen, check that
 denial/EOF/timeout cannot cause a second read, and remove each proof field to
 check fail-closed behavior. These tests inject observations; they cannot
 authenticate QNX events, prove IRQ ownership, or authorize signaling/reset.
-Native dispatcher and worker parking, independent ownership measurements,
-replacement, and normal TERM cleanup remain unwired. No SDK/build/guest or
-lease is requested for this checkpoint, and in-flight replay stays disabled.
+The native source checkpoint below does not change what the host model proves.
+
+### Native source barrier checkpoint — still blocked, do not launch
+
+The experimental `--idle-barrier` modifier is accepted only with
+`--mount-split-supervised`. A trusted launcher would provide a private
+read-only pipe on stdin and write one `R` after the same-FD reader has finished
+the prefix and committed to wait. No public mount RPC or stdout token can
+close the gate. Children close the control FD; one fresh anonymous shared
+mapping is the attempt scope (one worker, frontend, and generation 1).
+The supervisor allows 60 seconds from fork for that request and 10 seconds for
+the barrier. The mount loop atomically admits at most one synchronous handler.
+If closure wins while a handler owns admission, that handler may finish; the
+loop cannot admit another. The frontend acknowledges only after a receive
+timeout that started with admission closed, a healthy frontend, and the last
+IPC serial. Delivered traffic or pulses after closure are treated as competing
+traffic and fence the attempt. This uses QNX's documented
+[dispatch_block timeout rcvid](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/d/dispatch_block.html);
+the source does not claim that a timeout proves no kernel queue activity
+outside the receive observation. A fence never reopens admission.
+
+The worker checks only between receives, after the prior reply (not inside
+the virtqueue exchange). It checks the frontend serial, recorded worker and
+generation, and hardware-ring available and used indices against its submitted
+and consumed counters. It stops receiving even if that check fails. The
+supervisor observes the park and independently samples its own mapping with
+`mem_offset`, but then **always fences**. The sole exact-child waiter retains
+the mapping even if the child exits. This is a source checkpoint, not a
+native test harness: no native READY/grant reader, injected SIGKILL,
+replacement or same-open-FD suffix has run or is authorized by the code.
+
+Remaining gates and source review:
+
+- **PCI/DMA and reset:** Parent-side `mem_offset` proves the sampled local
+  extent only. Confirm QNX shared physical mapping lifetime/cache behavior
+  and fresh PCI client state across fork. After exact reap the supervisor
+  could try a fresh exclusive PCI attach for the pinned BDF, independently
+  reread stable config identity and the same extent, and use fresh BAR
+  mappings to perform bounded status-zero and queue-disabled readbacks
+  followed by PCI command bus-master-off readback. Initial worker reset is
+  not that evidence. Do not write ring memory or restore bus mastering
+  before all fences pass.
+- **IRQ/MSI-X:** The current worker creates and owns the interrupt attachment
+  and capability setup. On its orderly path it can call `InterruptDetach`
+  using its attachment ID and disable MSI-X, but those calls are not usable
+  as on-death evidence. A replacement must have independent kernel-supported
+  proof for the exact old attachment (or a redesign with supervisor-owned
+  interrupt lifetime), plus capability/table and route cleanup where
+  applicable. PCI-exclusive reacquisition and MSI-X config readback alone
+  do not establish kernel detach; no such proof is wired.
+- **Endpoint and reader:** Do not weaken the R1 parent check. Give the frontend
+  independent lifetime, bind the supervisor's private control to the
+  replacement's exact process identity, channel and monotonic generation,
+  authenticate the sender/endpoint and complete VERSION/ATTACH before
+  publication. Keep the admission gate closed until then. Verify the same
+  OCB, qid and next Tread offset and compare independent suffix bytes. No
+  mount admission restart or mid-RPC replay is implemented.
+- **TERM:** An experimental frontend may detach the namespace on TERM, but
+  the barrier-mode exit sends no old-endpoint shutdown RPC and is not a
+  process, reset, IRQ or DMA cleanup receipt. A normal TERM test needs bounded
+  admission drain, detach and independent path disappearance, coordinated
+  worker reset, bus-master-off and IRQ/MSI-X teardown, exact child reaps and
+  supervisor exit only after custody can safely be released. Stop/reap the
+  whole guest for a fenced attempt; never kill just the custody holder.
+
+Host CI exercises the shared C transitions including fork-shared publication,
+draining an admitted handler, duplicate requests, peer/epoch/serial mismatches,
+index mismatches and fence precedence. It does not compile the native branch.
+No SDK build, guest launch or lease was used. The default mount and existing
+receipts are unchanged.
