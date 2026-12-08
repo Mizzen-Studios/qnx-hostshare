@@ -2,6 +2,13 @@
 
 A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [Watch the demo](https://youtu.be/O0SA7W6gFyE).
 
+## Requirements
+
+- **QNX SDK:** QNX SDP 8.0 (free non-commercial licence).
+- **Target:** QEMU x86_64 guest; no physical target hardware required.
+- **Toolchain:** SDP 8.0 C/C++ toolchain (`qcc` / `q++`); the documented native C build uses `qcc`. Python 3 for host tooling; a host C compiler for portable checks.
+- **Build and run:** Follow the [full build and run instructions](docs/RUN_NATIVE.md).
+
 ## Five-minute HOST ONLY judge path
 
 No QNX hardware, SDK, image or QEMU required. From the repository root with Python 3 and a C compiler:
