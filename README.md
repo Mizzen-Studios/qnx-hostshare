@@ -65,6 +65,7 @@ acceptance. [Attempt 3 evidence](docs/acceptance/boot-loop-20261126/final3/RESUL
 and the [status page](STATUS.md) preserve the earlier outcomes.
 
 ## Why QNX
+[Related QNX and VirtIO projects](docs/PRIOR_ART.md).
 
 The QNX resource manager exposes read-only host files via virtio-9p, PCI and interrupt/pulse completion. Per-open read state and explicit denied mutations turn an exported development folder into bounded ordinary QNX I/O.
 
