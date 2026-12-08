@@ -47,6 +47,38 @@ second death, ambiguous transport loss, stale epoch/serial/tag, and changed
 object identity. The quiescence callback is synthetic. These are not QNX,
 MsgSend, PCI, IRQ, or DMA tests.
 
+## Linux host supervisor prerequisite
+
+`core/host_supervisor.[ch]` is a Linux-only implementation of the ownership and
+admission sequence, run by `make host-check` and not linked by `make qnx`.
+A single-threaded, dedicated owner forks and waits for the exact worker PID.
+An unrelated child, transport loss, or `ECHILD` cannot authorize a replacement.
+The owner retains a locked shared mapping for its lifetime, including while
+neither worker nor frontend uses it. There is no release or retry API on
+fence. This mapping models retention: Linux `mlock` is **not** a physical DMA
+pin, and its address is not a DMA address.
+
+After the exact terminal reap, the old endpoint is closed. A trusted
+owner-side probe must prove the original device and extent, exclusive access,
+old IRQ cleanup, reset and queue-disabled readback, and bus mastering off
+before any candidate worker gets to use the ring. The host fixtures inject
+these observations; the suite does not probe real hardware. Every worker gets
+a fresh unnamed seqpacket socketpair with opposite endpoints closed.
+GO/READY checks the intended PID/UID/GID using kernel credentials on each
+message, plus generation and exact frame size. This assumes stable local
+credentials and no adversary with privilege to override kernel credentials.
+READY is not reset or attachment proof: the owner publishes generation only
+after its own VERSION/ATTACH validation and a final exact-child check. The
+host fixture uses synthetic, credential-checked VERSION/ATTACH opcodes; actual
+9P VERSION/ATTACH remains covered by the separate host recovery fixture above.
+
+The supervisor tests distinguish frontend/worker exit, preserve the shared
+mapping across replacement, reject a same-UID process using an inherited
+worker endpoint, reject stale or oversized packets and failed VERSION/ATTACH,
+and test each missing quiescence check and mismatched PCI or DMA extent. They
+also force lost reap ownership and verify terminal fencing. They perform no
+native respawn or in-flight replay.
+
 ## Native split candidate and R1 admission gate
 
 See the [R1 operator runbook](R1_SPLIT_RUNBOOK.md) for the pinned build and target commands.
@@ -89,7 +121,8 @@ The [R1 target receipt](acceptance/hostshare-r1-20261208/target-pass.json) is
 for `a8043d4`: it proved normal split operation and TERM cleanup, not death,
 replacement, or replay. The changes above have not been built or booted on QNX.
 
-1. Before asking for the serial lease, implement and review a surviving
+1. Before asking for the serial lease, port and review the host ownership
+   sequence as a surviving
    privileged supervisor that owns the exact worker child and holds the DMA
    allocation continuously, independently of either frontend or worker. Reap
    the expected child, restrict the replacement control channel to the
