@@ -35,59 +35,47 @@ be proved, do not signal a guessed PID; the outer runner reaps its owned VM.
 
 ## Remaining gates before the single target boot
 
-1. **Coordinator admission and clean SDK build.** The exact new runner/source
-   commit needs separate builder and target decisions; do not reuse the R1
-   retained ELF or its exception. Stage the exact tracked archive and verify
-   source/Makefile bindings. The existing `tools/build-split-r1.sh` can build
-   the same `make qnx QCC=qcc` target from the newly admitted SHA: its
-   `R1_SOURCE_SHA`, `HS_R1_ADMITTED_SHA` and `HS_R1_SDK_OWNER` are staging
-   contract names, not authorization to retry the R1 target. Follow the
-   builder resource and canonical EDU lease gates in the R1 runbook. Verify
-   qcc x86_64 compile/link (including PCI, socket, QNX dispatch and resource
-   manager APIs), SDK/compiler and Makefile provenance, and independent ELF
-   and manifest hashes. Require guest-initiated shutdown and QEMU/owner
-   exits 0 before releasing the builder lease; extend the approved graceful
-   budget beyond the observed guest finalrd timeout, retain QMP evidence.
-2. **Target preflight.** Require a separate coordinator grant for the exact
-   SHA, ELF and manifest digests and explicit stock IFS/disk pins. No foreign
-   QEMU, no queued SDK job, and the canonical lock held through reap. Use
-   the existing 1-vCPU/512-MiB stock snapshot with no NIC, 100% CPU, nice 15,
-   256-MiB TCG buffer, 2-GiB cgroup, no swap, and 64-MiB reserve. Do not use
-   Python optimization or invoke the Python launcher outside its detached capped service.
-3. **QNX evidence.** Confirm shell job/PID and signal semantics, actual
-   serial od, split privilege/DMA/line IRQ identity, owner dispatch without
-   an active request, exact old-worker reap and ring equality, the actual
-   same open FD/offset/EOF and independent checksum, conformance, and
-   ordered normal TERM teardown with owner still alive during teardown.
-   VM reap and unchanged stock images are mandatory. Preserve failed
+1. **Independent runner and build pins.** Require a separate decision on the
+   clean exact runner commit and retained build source commit. They may differ
+   only where build inputs don't: require the same tracked and working
+   Makefile and full core/native C/header inventory and bytes. Verify the
+   unchanged retained manifest and ELF against independent SHA-256 pins and
+   verify the bound SDK provenance (build commit, compiler/SDK digests, exact
+   command and Makefile). Stage the verified in-memory ELF bytes, never
+   rewrite or relabel the manifest. No new builder job is implied.
+2. **Target preflight.** Require separate target authorization and explicit
+   stock IFS/disk pins. No foreign QEMU or pending SDK jobs. The user manager
+   must support a preserved FD store (systemd 254+); it must confirm custody
+   of the same locked open file description before guest spawn. Reconcile
+   only after terminal and captured-cgroup emptiness proof. Keep the
+   1-vCPU/512-MiB stock snapshot, no NIC, 100% CPU, nice 15, 256-MiB TCG
+   buffer, 2-GiB cgroup, no swap, and 64-MiB reserve.
+3. **Deadlines and native evidence.** Preflight gets at most 90s, boot and
+   shell preparation 180s, staging/od and chmod 900s, and all acceptance
+   calls share 550s (individual limits are ceilings, not additive). Do not
+   start a late command past the phase/work ceiling. Reserve up to 40s
+   for guest reader/TERM cleanup and 40s for host stop/reap and receipts,
+   within the 1800s service runtime. The separate manager stop grace is a
+   failure backstop, not extra native test time. Require all native gates
+   above plus a clean VM reap and unchanged stock images. Preserve failed
    evidence; do not retry automatically.
-4. **F2 decision by Thu Dec 10 18:00 UK (18:00 UTC).** Include F2 only if
-   separately reviewed and ready by the deadline. Review the receive-timeout
-   wakeups, notify registration/trigger, per-open OCB/close cleanup,
-   acknowledgement, and 9p metadata on in-place host writes. Native
-   acceptance still requires five reloads with matching independently
-   calculated CRC/length, six observed arms, closed watcher and a measured
-   30-second quiet interval. If not ready, omit `--with-f2` and the extra
-   admission variable. No config fixture or watcher is involved in that mode.
+4. **F2 not included.** This standalone R2 runner rejects `--with-f2`.
+   No config fixture or watcher is involved.
 
 Only after target authorization, from a clean checkout of the admitted SHA:
 
 ```sh
 HS_SERVICE_RECEIPT="${HS_SERVICE_RECEIPT:?Choose a fresh private receipt path}" \
-HS_STABLE_ADMITTED_SHA="$ADMITTED_SHA" \
+HS_STABLE_ADMITTED_SHA="$RUNNER_SHA" HS_STABLE_BUILD_SHA="$BUILD_SHA" \
 HS_STABLE_MANIFEST_SHA256="$MANIFEST_SHA256" HS_STABLE_ELF_SHA256="$ELF_SHA256" \
 HS_ELF="$ELF" HS_BUILD_MANIFEST="$MANIFEST" HS_IFS="$IFS_IMAGE" HS_DISK="$DISK_IMAGE" \
   sh tools/run-native-suite.sh --stable-worker --image-kind stock --stock-pin "$PIN" \
   --run-id hostshare-r2 --tag f0test --mountpoint /mnt/host --conformance
 ```
 
-For the separately approved combined run, set `HS_F2_READY_SHA` to the same
-admitted SHA and add `--with-f2`; this binding records the operator's
-deadline decision, it does not infer readiness from clock time. After the
-base checks, edits are made through the existing host inode, and the driver
-requires each matching reload and next arm before writing again. The final
-receipt includes monotonic observations; the sample must also exit cleanly.
-Combined failure is not a combined pass and does not permit a second boot.
+The fixed lane name is not a filesystem slot. A fresh service UUID scopes
+the host receipt, export corpus, raw serial and guest scratch; the original
+failed attempt remains in place. Never reuse a service receipt.
 
 Host rehearsal uses scripted serial replies and a real local POSIX checksum,
 portable reader and exact-od parser checks. It does **not** establish native

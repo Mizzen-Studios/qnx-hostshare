@@ -31,7 +31,7 @@ def transfer(payload, destination, exchange, log, *, readback, chunk_bytes=CHUNK
     Readback takes (destination, seconds) and must return actual unmodified file
     bytes, not ACK-derived data. Neither callback may persist raw payload logs.
     """
-    if not re.fullmatch(r'/(?:tmp|data/hostshare|boot)/[A-Za-z0-9_-]{1,24}', destination):
+    if not re.fullmatch(r'/(?:tmp|data/hostshare|data/hs-[0-9a-f]{32}|boot)/[A-Za-z0-9_-]{1,24}', destination):
         raise ValueError('destination')
     if (not 1 <= chunk_bytes <= CHUNK_BYTES or not 0 < timeout <= 30 or
             not 0 < budget <= 900 or len(payload) > MAX_PAYLOAD_BYTES):

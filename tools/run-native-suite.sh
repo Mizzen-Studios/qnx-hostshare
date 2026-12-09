@@ -13,4 +13,8 @@ case "$HS_LOCK" in /*) ;; *) echo 'HS_LOCK must be absolute' >&2; exit 2;; esac
 export HS_LOCK
 # The unit, not this shell, owns the complete runner and its exclusive lease.
 : "${HS_SERVICE_RECEIPT:?Set HS_SERVICE_RECEIPT to a fresh private receipt directory}"
-exec python3 tools/bounded_runner.py launch "$HS_SERVICE_RECEIPT" --seconds 1800 --forward-prefix HS_ -- python3 tools/run-native-suite.py "$@"
+custody=
+for arg do
+    if [ "$arg" = --stable-worker ]; then custody=--custody; break; fi
+done
+exec python3 tools/bounded_runner.py launch "$HS_SERVICE_RECEIPT" --seconds 1800 --forward-prefix HS_ ${custody:+"$custody"} -- python3 tools/run-native-suite.py "$@"

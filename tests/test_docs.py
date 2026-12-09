@@ -119,7 +119,7 @@ class DocumentationContract(unittest.TestCase):
             def verify(root=ROOT):
                 exec(checks, {'Path': Path, 'os': type('Env', (), {'environ': environment}),
                              'json': json, 'h': lambda p: hashlib.sha256(p.read_bytes()).hexdigest(),
-                             'root': root})
+                             'root': root, 'o': type('Options', (), {'stable_worker': False})})
             verify()
             elf.write_bytes(b'host-only fixture B')
             with self.assertRaises(AssertionError):

@@ -67,7 +67,7 @@ def cksum(data):
     return crc
 
 
-def run(command, save, app, guest, mountpoint, tag, corpus, report, *, f2=False):
+def run(command, save, app, guest, mountpoint, tag, corpus, report, *, f2=False, begin_cleanup=lambda: None):
     """Use existing bounded serial command/save callbacks after separate admission.
 
     Requires a fresh private guest scratch directory and the usual handoff corpus.
@@ -96,7 +96,7 @@ def run(command, save, app, guest, mountpoint, tag, corpus, report, *, f2=False)
         attempt = 0
         while monotonic() < deadline:
             attempt += 1
-            text = call(f"{name}-{attempt}", f"sleep 1; cat {log}", min(10, max(2, deadline - monotonic())))
+            text = call(f"{name}-{attempt}", f"sleep 1; cat {log}", min(10, max(0.001, deadline - monotonic())))
             if snippet in text or "HOSTSHARE R2 FENCED" in text:
                 return text
         raise ValueError(f"timed out waiting for {snippet}")
@@ -164,6 +164,7 @@ def run(command, save, app, guest, mountpoint, tag, corpus, report, *, f2=False)
             from config_reload_acceptance import run as run_f2
             run_f2(call, app, guest, mountpoint, ownerlog, corpus, report["f2"])
     finally:
+        begin_cleanup()
         if reader is not None:
             try:
                 call("r2-reader-abort", f'kill -TERM {reader}; wait "$R2_READER_PID"', 10)

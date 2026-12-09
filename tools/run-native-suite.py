@@ -8,6 +8,8 @@ from serial_readback import transfer,parse_readback
 import boot_handoff,offline_boot,boot_runtime,split_r1,stable_worker_acceptance,config_reload_acceptance
 import importlib.util
 _dev_spec=importlib.util.spec_from_file_location("dev_loop",Path(__file__).with_name("dev-loop.py"));dev_loop=importlib.util.module_from_spec(_dev_spec);_dev_spec.loader.exec_module(dev_loop)
+from bounded_runner import read as read_receipt, retain_lock
+from stable_admission import PHASE_SECONDS, GUEST_TEARDOWN, HOST_TEARDOWN, SERVICE_SECONDS, new_attempt, remaining, validate
 from stock_pin import load_stock_pin,HISTORICAL_STOCK,verify_stock_files
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--boot-stage',choices=['prepare','verify'])
@@ -19,7 +21,7 @@ p.add_argument('--dev-manifest',type=Path)
 p.add_argument('--split-r1',action='store_true',help='Admitted split mount/conformance/TERM only; no crash or recovery')
 p.add_argument('--stable-worker',action='store_true',help=stable_worker_acceptance.SCOPE +
                '; excludes ' + ', '.join(stable_worker_acceptance.EXCLUDES))
-p.add_argument('--with-f2',action='store_true',help='Opt in to separately admitted paced configuration edits')
+p.add_argument('--with-f2',action='store_true',help='Reserved; not included in this runner')
 p.add_argument('--conformance',action='store_true')
 p.add_argument('--tag',default='f0test')
 p.add_argument('--mountpoint',default='/mnt/host')
@@ -45,8 +47,7 @@ if o.stable_worker:
  admitted=os.environ.get('HS_STABLE_ADMITTED_SHA','')
  if not re.fullmatch(r'[0-9a-f]{40}',admitted):
   p.error('stable-worker requires the coordinator-admitted source SHA')
- if o.with_f2 and os.environ.get('HS_F2_READY_SHA')!=admitted:
-  p.error('combined run requires a separate exact-source F2 readiness decision')
+ if o.with_f2:p.error('F2 is not included in this stable-worker runner')
  if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
   p.error('stable-worker must acquire the canonical shared lock itself')
 if o.conformance and o.midread:p.error('--conformance is independent of the legacy death diagnostic')
@@ -61,26 +62,51 @@ cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Pa
 if not re.fullmatch(r'qnx-run-[0-9a-f]{32}\.service',cg.name):
  p.error('runner requires the bounded detached user service; use tools/run-native-suite.sh')
 root=Path(__file__).resolve().parents[1]
+phase_end=hard_end=work_end=None
+def start_phase(name):
+ global phase_end
+ phase_end=min(work_end,time.monotonic()+PHASE_SECONDS[name])
+ return phase_end
+def limit(seconds):
+ return min(seconds,remaining(phase_end,time.monotonic())) if phase_end is not None else seconds
+if o.stable_worker:
+ service_receipt=Path(os.environ['BOUNDED_RECEIPT'])
+ service=read_receipt(service_receipt/'request.json')
+ service_start=read_receipt(service_receipt/'started.json')
+ assert service['unit']==cg.name and service_start['pid']==os.getpid()
+ assert service['runtime_seconds']==SERVICE_SECONDS and service['custody']
+ runtime_us=subprocess.check_output(['systemctl','--user','show',cg.name,'-p','RuntimeMaxUSec','--value'],text=True,timeout=5).strip()
+ # --timestamp=us does not affect systemctl timespans: 1800s displays as 30min.
+ assert runtime_us=='30min','unexpected systemd runtime cap'
+ service_started=service_start['monotonic']
+ hard_end=service_started+SERVICE_SECONDS
+ work_end=hard_end-GUEST_TEARDOWN-HOST_TEARDOWN
+ phase_end=service_started+PHASE_SECONDS['preflight']
 base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolve()
 assert base==root or root in base.parents,'receipts must remain workspace-local'
-base.mkdir(parents=True,exist_ok=True);out=base/o.run_id;out.mkdir(exist_ok=False)
+if o.stable_worker:
+ out, stable_guest=new_attempt(base,cg.name)
+else:
+ base.mkdir(parents=True,exist_ok=True);out=base/o.run_id;out.mkdir(exist_ok=False)
 h=lambda q:hashlib.sha256(q.read_bytes()).hexdigest()
 elf=Path(os.environ['HS_ELF']);image=Path(os.environ['HS_IFS']);disk=Path(os.environ['HS_DISK'])
-build=json.loads(Path(os.environ['HS_BUILD_MANIFEST']).read_text())
-assert h(elf)==build['elf_sha256']
-assert set(build['files'])=={str(q.relative_to(root)) for folder in ('core','native') for q in (root/folder).glob('*.[ch]')}
-for name,digest in build['files'].items():assert h(root/name)==digest,name
-assert not subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip(),'Launch requires clean checkout'
-source_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
+manifest_path=Path(os.environ['HS_BUILD_MANIFEST'])
+if o.stable_worker:
+ build_sha=os.environ['HS_STABLE_BUILD_SHA']
+ build, retained_payload=validate(root,admitted,build_sha,manifest_path,
+                                  os.environ['HS_STABLE_MANIFEST_SHA256'],elf,os.environ['HS_STABLE_ELF_SHA256'])
+ source_sha=admitted
+else:
+ build=json.loads(manifest_path.read_text())
+ assert h(elf)==build['elf_sha256']
+ assert set(build['files'])=={str(q.relative_to(root)) for folder in ('core','native') for q in (root/folder).glob('*.[ch]')}
+ for name,digest in build['files'].items():assert h(root/name)==digest,name
+ assert not subprocess.check_output(['git','status','--porcelain'],cwd=root,text=True).strip(),'Launch requires clean checkout'
+ source_sha=subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip()
 if o.split_r1:
  assert os.environ['HS_R1_ADMITTED_SHA']==source_sha==build.get('source_sha'),'admission/source/build mismatch'
  assert build.get('sdk_receipt_sha256') and re.fullmatch('[0-9a-f]{64}',build['sdk_receipt_sha256']),'SDK provenance pin required'
-if o.stable_worker:
- assert admitted==source_sha==build.get('source_sha'),'admission/source/build mismatch'
- for key, path in (('HS_STABLE_MANIFEST_SHA256',Path(os.environ['HS_BUILD_MANIFEST'])),
-                   ('HS_STABLE_ELF_SHA256',elf)):
-  assert path.is_file() and not path.is_symlink() and h(path)==os.environ[key],key
-if o.split_r1 or o.stable_worker:
+if o.split_r1:
  sdk_receipt=Path(os.environ['HS_BUILD_MANIFEST']).with_name('sdk-provenance.txt')
  assert sdk_receipt.is_file() and not sdk_receipt.is_symlink()
  assert h(sdk_receipt)==build['sdk_receipt_sha256'],'SDK provenance digest mismatch'
@@ -98,6 +124,7 @@ if os.environ.get('HS_PARENT_LEASE_PID'):
  try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError:pass
  else:raise RuntimeError('parent lease not held')
+elif o.stable_worker:retain_lock(lock,service_receipt)
 else:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 assert subprocess.run(['pgrep','-f','^qemu-system-'],stdout=subprocess.DEVNULL).returncode==1
 available=next(int(x.split()[1]) for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:'))
@@ -112,7 +139,9 @@ if o.boot_stage=='verify':
  dev_build=dev_loop.validate(o.dev_app,o.dev_manifest,root)
 caps={k:(cg/k).read_text().strip() for k in ['cpu.max','memory.max','memory.swap.max']}
 assert caps=={'cpu.max':'100000 100000','memory.max':'2147483648','memory.swap.max':'0'} and os.getpriority(os.PRIO_PROCESS,0)>=15
-corpus=root/'.local'/('corpus-'+o.run_id);corpus.mkdir(parents=True,exist_ok=False)
+corpus=out/'corpus' if o.stable_worker else root/'.local'/('corpus-'+o.run_id)
+if o.stable_worker and ',' in str(corpus):raise ValueError('unsafe corpus path for QEMU options')
+corpus.mkdir(parents=True,exist_ok=False)
 contents={'hello.txt':b'HostShare F0 public synthetic test only.\n','empty':b'','one':b'x','4KiB':bytes(range(256))*16,'1MiB':bytes(range(256))*4096,'nested/leaf.txt':b'nested actual read\n','unicode-λ.txt':'UTF-8 λ 雪\n'.encode()}
 # Preserve original seven-file corpus exactly, including Unicode file content.
 record=json.loads((root/'docs/acceptance/mount-20261113/corpus.json').read_text())
@@ -142,15 +171,21 @@ if o.stable_worker:
  report.update(lane='STABLE_WORKER',scope=stable_worker_acceptance.SCOPE,
                excludes=list(stable_worker_acceptance.EXCLUDES),
                sdk_receipt_sha256=build['sdk_receipt_sha256'],
-               manifest_sha256=h(Path(os.environ['HS_BUILD_MANIFEST'])),
+               build_source_sha=build_sha, attempt_id=out.name,
+               manifest_sha256=os.environ['HS_STABLE_MANIFEST_SHA256'],
+               elf_sha256=os.environ['HS_STABLE_ELF_SHA256'],
+               phases_seconds=PHASE_SECONDS, teardown_reserve_seconds=GUEST_TEARDOWN+HOST_TEARDOWN,
                f2={'status':'NOT_RUN' if o.with_f2 else 'NOT_REQUESTED'})
 (out/'started.json').write_text(json.dumps(report,indent=2)+'\n')
-rawpath=root/'.local'/('suite-'+o.run_id+'-raw.bin')
+rawpath=out/'serial-private.bin' if o.stable_worker else root/'.local'/('suite-'+o.run_id+'-raw.bin')
 # Private append-only RX/TX events may contain OWN ELF bytes. Never publish these.
 eventlog=open(out/'serial-events-private.jsonl','a',buffering=1)
 def event(value):
  eventlog.write(json.dumps(value)+'\n');eventlog.flush();os.fsync(eventlog.fileno())
 
+if o.stable_worker:
+ limit(1)
+ start_phase('startup')
 r=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT);sel=selectors.DefaultSelector();sel.register(r.stdout,selectors.EVENT_READ);serial=bytearray();samples=[];binary_window=None;staging=False
 def drain(timeout=.05):
  mem=int((cg/'memory.current').read_text());events=(cg/'memory.events').read_text()
@@ -168,11 +203,31 @@ def until(marker,timeout=60,start=0):
   drain(min(.05,max(0,end-time.monotonic())))
   if marker in match_lines(bytes(serial[start:])):return bytes(serial[start:]).decode(errors='replace')
  raise TimeoutError(marker.decode())
+def send(wire,deadline):
+ os.set_blocking(r.stdin.fileno(),False)
+ try:
+  offset=0
+  while offset<len(wire):
+   left=remaining(deadline,time.monotonic())
+   if not select.select([],[r.stdin],[],min(.05,left))[1]:
+    drain(0);continue
+   try:n=os.write(r.stdin.fileno(),wire[offset:offset+96])
+   except BlockingIOError:continue
+   if n<=0:raise RuntimeError('closed serial write')
+   offset+=n
+   time.sleep(min(.01,max(0,deadline-time.monotonic())));drain(0)
+ finally:
+  os.set_blocking(r.stdin.fileno(),True)
 def command(cmd,marker,timeout=60,record=True):
  if not o.stable_worker:cmd=cmd.replace('/mnt/host',o.mountpoint)
  start=len(serial)
  if record:report['commands'].append(cmd)
  payload=(cmd+'\n').encode()
+ if o.stable_worker:
+  deadline=time.monotonic()+limit(timeout)
+  send(payload,deadline)
+  if record:event({'event':'tx','mono':time.monotonic(),'wire_bytes':len(payload)})
+  return until(marker.encode(),remaining(deadline,time.monotonic()),start)
  for at in range(0,len(payload),96):
   r.stdin.write(payload[at:at+96]);r.stdin.flush();time.sleep(.01)
   if record:event({'event':'tx','mono':time.monotonic(),'wire_bytes':len(payload[at:at+96])})
@@ -183,9 +238,9 @@ def save(name,text):
 def rc(text,key):
  m=re.search(r'^'+re.escape(key)+r'=(\d+)$',text.replace('\r',''),re.M)
  return int(m[1]) if m else None
-guest='/data/hostshare';app='/boot/hsd' if o.boot_stage else guest+'/hostshare'
+guest=stable_guest if o.stable_worker else '/data/hostshare';app='/boot/hsd' if o.boot_stage else guest+'/hostshare'
 try:
- startup_end=time.monotonic()+180
+ startup_end=phase_end if o.stable_worker else time.monotonic()+180
  if o.boot_stage=='verify':
   # Passive observation: no host serial command is sent to trigger mounting.
   boot_text=until(('HOSTSHARE MOUNT READY '+o.mountpoint+' READONLY').encode(),max(0,startup_end-time.monotonic()))
@@ -195,32 +250,24 @@ try:
  while time.monotonic()<end:
   drain(.1)
   if time.monotonic()-last>5:
-   r.stdin.write(b'echo HS_SUITE_BOOT_READY\n');r.stdin.flush();event({'event':'tx','mono':time.monotonic(),'raw_b64':base64.b64encode(b'echo HS_SUITE_BOOT_READY\n').decode()});last=time.monotonic()
+   if o.stable_worker:send(b'echo HS_SUITE_BOOT_READY\n',startup_end)
+   else:r.stdin.write(b'echo HS_SUITE_BOOT_READY\n');r.stdin.flush()
+   event({'event':'tx','mono':time.monotonic(),'raw_b64':base64.b64encode(b'echo HS_SUITE_BOOT_READY\n').decode()});last=time.monotonic()
   if b'HS_SUITE_BOOT_READY' in bytes(serial).replace(b'\r',b'').split(b'\n'):break
  else:raise TimeoutError('serial shell not ready180s')
- save('boot',command('uname -a; mkdir -p '+guest+' && stty -echo && echo HS_PREPARED','HS_PREPARED'))
- data=elf.read_bytes()
+ mkdir='(umask 077; mkdir '+guest+')' if o.stable_worker else 'mkdir -p '+guest
+ save('boot',command('uname -a; '+mkdir+' && stty -echo && echo HS_PREPARED','HS_PREPARED'))
+ if o.stable_worker:start_phase('staging')
+ data=retained_payload if o.stable_worker else elf.read_bytes()
  def exchange(wire,marker,timeout):
-  start=len(serial);deadline=time.monotonic()+timeout;offset=0
-  os.set_blocking(r.stdin.fileno(),False)
+  start=len(serial);deadline=time.monotonic()+limit(timeout)
   try:
-   while offset<len(wire):
-    remaining=deadline-time.monotonic()
-    if remaining<=0:raise TimeoutError('transfer write deadline')
-    if not select.select([],[r.stdin],[],min(.05,remaining))[1]:
-     drain(0);continue
-    try:n=os.write(r.stdin.fileno(),wire[offset:offset+96])
-    except BlockingIOError:continue
-    if n<=0:raise RuntimeError('closed serial write')
-    offset+=n
-    # Bound burst size and pace even if the output pipe is already readable.
-    time.sleep(min(.01,max(0,deadline-time.monotonic())));drain(0)
-   reply=until(marker,max(0,deadline-time.monotonic()),start)
-   # One bounded quiet drain catches duplicates already queued after the ack.
+   send(wire,deadline)
+   until(marker,remaining(deadline,time.monotonic()),start)
+   # A bounded quiet drain catches already queued duplicates.
    drain(min(.02,max(0,deadline-time.monotonic())))
    return bytes(serial[start:])
   finally:
-   os.set_blocking(r.stdin.fileno(),True)
    del serial[start:]
  def readback(destination,timeout):
   global binary_window
@@ -235,7 +282,7 @@ try:
   global staging
   staging=True
   try:
-   return transfer(data,destination,exchange,event,readback=readback,timeout=20,budget=budget)
+   return transfer(data,destination,exchange,event,readback=readback,timeout=20,budget=limit(budget))
   finally:
    staging=False
  if o.boot_stage=='prepare':
@@ -254,8 +301,13 @@ try:
   if rc(text,'BOOT_SEAL_RC')!=0:raise RuntimeError('boot filesystem not sealed')
   report['status']='PASS_BOOT_PREPARED'
  elif o.stable_worker:
-  stable_worker_acceptance.run(command,save,app,guest+'/stable-worker',o.mountpoint,o.tag,corpus,report,f2=o.with_f2)
-  report['status']='PASS_STABLE_WORKER_F2' if o.with_f2 else 'PASS_STABLE_WORKER'
+  start_phase('acceptance')
+  def begin_cleanup():
+   global phase_end
+   phase_end=min(hard_end-HOST_TEARDOWN,time.monotonic()+GUEST_TEARDOWN)
+  stable_worker_acceptance.run(command,save,app,guest+'/stable-worker',o.mountpoint,o.tag,corpus,report,
+                               begin_cleanup=begin_cleanup)
+  report['status']='PASS_STABLE_WORKER'
  elif o.split_r1:
   log=guest+'/split.log'
   text=save('split-start',command(app+' --tag '+o.tag+' --mountpoint '+o.mountpoint+' --pci-line --mount-split > '+log+' 2>&1 & HS_PID=$!; echo BACKEND_PID=$HS_PID; sleep 3; cat '+log+'; echo SPLIT_START_DONE','SPLIT_START_DONE'))
@@ -362,18 +414,21 @@ except Exception as e:
 finally:
  r.terminate()
  try:r.wait(10)
- except subprocess.TimeoutExpired:r.kill();r.wait()
+ except subprocess.TimeoutExpired:r.kill();r.wait(5) if o.stable_worker else r.wait()
  report.update(qemu_exit_rc=r.returncode,stopped_reaped=True,memory_events=(cg/'memory.events').read_text(),memory_peak=int((cg/'memory.peak').read_text()),disk_sha256_after=h(disk),image_sha256_after=h(image))
- if report['qemu_exit_rc']!=0:report.update(status='FAIL',error='owned QEMU nonzero termination')
- if report['disk_sha256_after']!=report['disk_sha256'] or report['image_sha256_after']!=report['image_sha256']:report.update(status='FAIL',error='base artifact changed')
+ if o.stable_worker and time.monotonic()>=hard_end:
+  report['status']='FAIL';report.setdefault('error','service deadline exhausted during teardown')
+ if report['qemu_exit_rc']!=0:
+  report['status']='FAIL';report.setdefault('error','owned QEMU nonzero termination')
+ if report['disk_sha256_after']!=report['disk_sha256'] or report['image_sha256_after']!=report['image_sha256']:
+  report['status']='FAIL';report['base_artifact_changed']=True;report.setdefault('error','base artifact changed')
  if o.boot_stage=='prepare' and report['status']=='PASS_BOOT_PREPARED':
   pin={'schema':'hostshare.boot-overlay.v1','overlay_sha256':boot_handoff.digest(o.boot_overlay),'base_sha256':h(disk),'elf_sha256':h(elf),'hook_sha256':__import__('hashlib').sha256(boot_handoff.hook(o.tag,o.mountpoint)).hexdigest(),'tag':o.tag,'mountpoint':o.mountpoint,'sealed':True}
   (out/'boot-overlay-pin.json').write_text(json.dumps(pin,indent=2)+'\n')
- if report['disk_sha256_after']!=report['disk_sha256'] or report['image_sha256_after']!=report['image_sha256']:report.update(status='FAIL',error='base artifact changed')
  if o.stable_worker:
   if any(line.split()[0] in ('max','oom','oom_kill') and int(line.split()[1])
          for line in report['memory_events'].splitlines()):
-   report.update(status='FAIL',error='target memory cap event')
+   report['status']='FAIL';report.setdefault('error','target memory cap event')
  event({'event':'runner_terminal','status':report['status'],'qemu_exit_rc':r.returncode,'stopped_reaped':True,'mono':time.monotonic()})
  eventlog.close()
  if binary_window is not None:del serial[binary_window:];serial.extend(b'[FAILED ELF READBACK REDACTED]\n')
@@ -382,7 +437,8 @@ finally:
  (out/'memory.jsonl').write_text(''.join(json.dumps(v)+'\n' for v in samples))
  if o.stable_worker:
   public={key:report[key] for key in (
-      'lane','scope','excludes','status','source_sha','elf_sha256','manifest_sha256','sdk_receipt_sha256',
+      'lane','scope','excludes','status','source_sha','build_source_sha','attempt_id','phases_seconds',
+      'teardown_reserve_seconds','elf_sha256','manifest_sha256','sdk_receipt_sha256',
       'image_sha256','disk_sha256','image_sha256_after','disk_sha256_after','caps','nice','reserve_bytes',
       'memory_peak','memory_events','native_copy_byte_exact','same_fd','replacement','checksum_1MiB',
       'f2','qemu_exit_rc','stopped_reaped','error_type') if key in report}
@@ -399,4 +455,4 @@ finally:
   (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
  (out/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report),flush=True)
-raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1','PASS_STABLE_WORKER','PASS_STABLE_WORKER_F2') else 1)
+raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1','PASS_STABLE_WORKER') else 1)

@@ -67,3 +67,31 @@ controller left a TERM-ignoring service runner and descendant alive under
 systemd; the 6s runtime and 10s stop grace produced a durable timeout/KILL
 result and positive removal of the captured subtree. Neither test loaded
 the ELF or used QEMU, an SDK job, or the native lease.
+
+
+## R2 fixture lease custody (host only)
+
+The R2 launcher confirms the user manager holds a duplicate of the **locked
+open file description** before spawning a guest. Descendants do not need to
+inherit a descriptor. The preserved FD store remains independent of the
+launcher, including when the launcher is killed. Collection checks terminal
+state and the captured populated cgroup before clearing the store; if
+emptiness cannot be verified, do not manually clear it. The user manager
+must stay alive; this is not a manager-death or reboot guarantee.
+
+With systemd 254+ and cgroup v2, run the host-only proof with a fresh fixture:
+
+    python3 tools/rehearse-custody.py "$FRESH_PRIVATE_RECEIPT"
+
+The rehearsal uses its own flock file inside that receipt. It kills the
+service main process, checks lock contention while the stopped simulated
+guest and its descendant are being torn down, then checks cgroup emptiness
+and successfully reacquires the file after collection. It touches neither
+the native lease nor QNX.
+
+On 2026-12-09 this test retained the fixture flock across 502 checks while
+the killed launcher's service subtree was still populated. The durable
+terminal status was signal/KILL, the captured cgroup was removed, and the
+fixture became acquirable after collection. A separate host pipe rehearsal
+of the retained 92,880-byte ELF passed exact bytes and SHA-256 with 486 ACKs
+in 86.925s. Neither result is native acceptance.

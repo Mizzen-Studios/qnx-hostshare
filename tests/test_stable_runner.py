@@ -109,7 +109,7 @@ class RunnerRehearsal(unittest.TestCase):
                     env=env, text=True).splitlines()
                 self.assertEqual(result, [
                     "tools/bounded_runner.py", "launch", tmp + "/receipt", "--seconds",
-                    "1800", "--forward-prefix", "HS_", "--", "python3", "tools/run-native-suite.py", "--stable-worker", *opt])
+                    "1800", "--forward-prefix", "HS_", "--custody", "--", "python3", "tools/run-native-suite.py", "--stable-worker", *opt])
 
     def test_checksum_mismatch_still_detaches(self):
         calls, report = self.exercise(bad="checksum")
@@ -132,7 +132,7 @@ class RunnerRehearsal(unittest.TestCase):
         base = ["--image-kind", "stock", "--run-id", "hostshare-r2", "--stock-pin", "/nonexistent", "--conformance"]
         for flags, error in (
             (["--with-f2"], "requires --stable-worker"),
-            (["--stable-worker", "--with-f2"], "separate exact-source F2"),
+            (["--stable-worker", "--with-f2"], "F2 is not included"),
             (["--stable-worker", "--split-r1"], "split R1 requires"),
             (["--stable-worker", "--midread"], "no other lane"),
         ):

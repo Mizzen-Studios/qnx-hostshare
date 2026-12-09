@@ -13,6 +13,7 @@ import uuid
 from bounded_runner import put
 import boot_runtime
 from recording_transport import match_lines
+from stable_admission import remaining
 from serial_readback import parse_readback, transfer
 
 
@@ -29,8 +30,8 @@ def main():
         raise ValueError('not the pinned retained ELF')
     tree = ast.parse(Path(__file__).with_name('run-native-suite.py').read_text())
     functions = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
-                 and n.name in ('exchange', 'command', 'readback', 'stage')]
-    assert len(functions) == 4
+                 and n.name in ('exchange', 'command', 'readback', 'stage', 'send')]
+    assert len(functions) == 5
     path = Path('/tmp/hs-' + uuid.uuid4().hex[:20])
     serial = bytearray()
     started = time.monotonic()
@@ -61,7 +62,7 @@ def main():
             raise TimeoutError('host shell deadline')
 
         scope = dict(globals(), r=child, event=event, until=until, drain=drain, serial=serial,
-                     o=SimpleNamespace(stable_worker=True), binary_window=None, staging=False)
+                     o=SimpleNamespace(stable_worker=True), binary_window=None, staging=False, limit=lambda seconds: seconds)
         exec(compile(ast.Module(body=functions, type_ignores=[]), '<host callbacks>', 'exec'), scope)
         try:
             report.update(scope['stage'](payload, str(path), 900))

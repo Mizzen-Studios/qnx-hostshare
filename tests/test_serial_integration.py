@@ -20,7 +20,7 @@ class Integration(unittest.TestCase):
   self.assertLess(source.index("eventlog=open("),source.index('r=subprocess.Popen('))
   self.assertIn("'a',buffering=1",source)
   self.assertIn("'event':'runner_terminal'",source)
-  self.assertIn('r.terminate()',source);self.assertIn('r.kill();r.wait()',source)
+  self.assertIn('r.terminate()',source);self.assertIn('r.kill();r.wait(5)',source)
   self.assertIn('redact_payload_commands(serial.decode',source)
   self.assertIn('match_lines(bytes(serial[start:]))',source)
  def test_no_native_source_change_in_vendor_contract(self):
@@ -31,8 +31,8 @@ class Integration(unittest.TestCase):
   spec=importlib.util.spec_from_file_location('transport_integration',ROOT/'tools/recording_transport/__init__.py')
   module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
   tree=ast.parse((ROOT/'tools/run-native-suite.py').read_text())
-  fn=next(n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name=='exchange')
-  code=compile(ast.fix_missing_locations(ast.Module(body=[fn],type_ignores=[])),'actual-runner-exchange','exec')
+  fns=[n for n in ast.walk(tree) if isinstance(n,ast.FunctionDef) and n.name in ('exchange','send')]
+  code=compile(ast.fix_missing_locations(ast.Module(body=fns,type_ignores=[])),'actual-runner-exchange','exec')
   child=subprocess.Popen(['/bin/sh'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
   sel=selectors.DefaultSelector();sel.register(child.stdout,selectors.EVENT_READ);serial=bytearray();events=[]
   def drain(timeout=.05):
@@ -47,6 +47,8 @@ class Integration(unittest.TestCase):
     if marker in module.match_lines(bytes(serial[start:])):return bytes(serial[start:]).decode()
    raise TimeoutError('HOST actual caller deadline')
   scope={'r':child,'serial':serial,'os':os,'select':select,'time':time,'event':events.append,'base64':__import__('base64'),'drain':drain,'until':until}
+  from stable_admission import remaining
+  scope.update(remaining=remaining,limit=lambda seconds: seconds)
   exec(code,scope);path=Path('/tmp/rt-'+uuid.uuid4().hex[:16])
   try:
    result=module.transfer(bytes(range(256)),str(path),scope['exchange'],events.append,toolbox='HOST_TEST',budget=10)
