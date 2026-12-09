@@ -13,8 +13,8 @@ from stable_admission import digest, validate
 from stock_pin import HISTORICAL_STOCK, load_stock_pin, verify_stock_files
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD_SHA = 'cb140bc5ea7167acf04f1e4e1e025822e921a60a'
-ELF_SHA = 'cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953'
+BUILD_SHA = '71500ff5ea45823c99bb0e663dfb9c70cc422aed'
+ELF_SHA = '969ade16cf89e632f1da6afc1c0794df2c4bcac241bf4576c65de807ea455a4e'
 GH = Path('/home/linuxbrew/.linuxbrew/bin/gh')
 RECIPE = 'make qnx BUILD_DIR=/mnt/host/output'
 ENV = ('HS_ELF', 'HS_BUILD_MANIFEST', 'HS_STABLE_ADMITTED_SHA',
