@@ -26,3 +26,31 @@ registration is unverified; the native verdict stays FAIL. There is no
 evidence-based parser fix. A future separately authorized investigation
 would instrument callback entry, action, return status, and the armed
 out-parameter to distinguish these cases. No build or boot was made.
+
+## Source trace (host-only follow-up)
+
+1. The captured launch command includes `--mount-stable-worker
+   --watch-config`. The mount sets the watch flag and installs
+   `mount_config_notify` as its notify callback.
+2. The client opens the watch FD, computes the baseline using a separate FD,
+   prints it, then calls `select` for read readiness on the watch FD. The
+   baseline comes **before** the first arm by design; it does not prove the
+   mount initialized the watch.
+3. The mount attaches watch state only for a regular file whose relative
+   connect path is exactly `config.txt`. A successful open and baseline
+   can coexist with an unwatched FD. Even on the right path, initialization
+   requires the 9P getattr reply to mark both size and mtime valid and
+   supply a valid mtime nanosecond field. Otherwise notify returns EIO before
+   calling the helper. The retained logs do not record those fields.
+4. The callback can also return ENOSYS for an unwatched FD, EBUSY for a
+   competing watch, or EIO if the clock read fails. It logs CONFIG_ARMED
+   only when the QNX helper reports a newly armed notification. Under
+   [QNX's notify contract](https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.lib_ref/topic/i/iofunc_notify.html),
+   poll-and-arm can return readiness rather than arm; the code passes
+   no ready conditions for a fresh, nonpending watch.
+
+There is no unconditional dead end in the source. Exact path matching and
+metadata validity are concrete ways for baseline to succeed without arming,
+but the capture cannot prove either occurred or that the callback was
+entered. The native result remains FAIL; no instrumentation, rebuild or
+boot was run.
