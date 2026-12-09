@@ -113,7 +113,7 @@ if o.stable_worker:
    raise ValueError('F2 requires the genuine retained payload')
   if __import__('sys').argv[1:]!=f2_guarded_launch.native_args(o.stock_pin):
    raise ValueError('F2 requires the fixed stock launcher arguments')
-  f2_guarded_launch.verify_ci(admitted,os.environ['HS_F2_CI_RUN'])
+  gh_sha256=f2_guarded_launch.verify_ci(admitted,os.environ['HS_F2_CI_RUN'])
  source_sha=admitted
 else:
  build=json.loads(manifest_path.read_text())
@@ -185,6 +185,7 @@ if o.stable_worker:
                f2={'status':'NOT_RUN' if o.with_f2 else 'NOT_REQUESTED'})
 if o.with_f2:
  report['host_ci_run']=os.environ['HS_F2_CI_RUN']
+ report['gh_sha256']=gh_sha256
 (out/'started.json').write_text(json.dumps(report,indent=2)+'\n')
 rawpath=out/'serial-private.bin' if o.stable_worker else root/'.local'/('suite-'+o.run_id+'-raw.bin')
 # Private append-only RX/TX events may contain OWN ELF bytes. Never publish these.

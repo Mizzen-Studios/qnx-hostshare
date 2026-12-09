@@ -15,6 +15,7 @@ from stock_pin import HISTORICAL_STOCK, load_stock_pin, verify_stock_files
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_SHA = 'cb140bc5ea7167acf04f1e4e1e025822e921a60a'
 ELF_SHA = 'cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953'
+GH = Path('/home/linuxbrew/.linuxbrew/bin/gh')
 RECIPE = 'make qnx BUILD_DIR=/mnt/host/output'
 ENV = ('HS_ELF', 'HS_BUILD_MANIFEST', 'HS_STABLE_ADMITTED_SHA',
        'HS_STABLE_MANIFEST_SHA256', 'HS_RECEIPT_BASE')
@@ -23,12 +24,15 @@ ENV = ('HS_ELF', 'HS_BUILD_MANIFEST', 'HS_STABLE_ADMITTED_SHA',
 def verify_ci(sha, run_id):
     if not re.fullmatch(r'[1-9][0-9]{0,19}', run_id):
         raise ValueError('exact numeric host CI run ID required')
+    gh = GH.resolve(strict=True)
+    gh_sha256 = digest(gh.read_bytes())
     run = json.loads(subprocess.check_output(
-        ['gh', 'api', f'repos/Mizzen-Studios/qnx-hostshare/actions/runs/{run_id}'], timeout=15))
+        [str(gh), 'api', f'repos/Mizzen-Studios/qnx-hostshare/actions/runs/{run_id}'], timeout=15))
     expected = dict(id=int(run_id), head_sha=sha, status='completed', conclusion='success',
                     path='.github/workflows/host.yml', event='push')
     if any(run.get(k) != v for k, v in expected.items()):
         raise ValueError('CI is not a successful host-only push run for the admitted commit')
+    return gh_sha256
 
 
 def native_args(pin):
@@ -73,7 +77,7 @@ def main():
     manifest, elf = (Path(env[k]) for k in ('HS_BUILD_MANIFEST', 'HS_ELF'))
     validate(ROOT, sha, BUILD_SHA, manifest, env['HS_STABLE_MANIFEST_SHA256'],
              elf, ELF_SHA, recipe=RECIPE)
-    verify_ci(sha, args.ci_run)
+    gh_sha256 = verify_ci(sha, args.ci_run)
     stock_pin_sha = digest(pin.read_bytes())
     image, disk = stock_files(args.stock_dir, pin)
     env.update(HS_IFS=str(image), HS_DISK=str(disk))
@@ -87,7 +91,7 @@ def main():
     check_conflicts()
     if not args.submit:
         print(json.dumps({'status': 'PREFLIGHT_READY', 'source_sha': sha, 'ci_run': args.ci_run,
-                          'elf_sha256': ELF_SHA, 'dispatched': False}))
+                          'elf_sha256': ELF_SHA, 'gh_sha256': gh_sha256, 'dispatched': False}))
         return
     if os.environ.get('HS_F2_TARGET_ADMITTED_SHA') != sha:
         parser.error('separate coordinator F2 target admission for this exact SHA required')
