@@ -8,6 +8,7 @@
 #include <grp.h>
 #include <sys/procmgr.h>
 #include "change_watch.h"
+#include "getattr_layout.h"
 static uint64_t get64(const uint8_t *p) { return get32(p) | ((uint64_t)get32(p + 4) << 32); }
 static void put64(uint8_t *p, uint64_t n) {
   le32(p, n);
@@ -129,11 +130,10 @@ static int getattr_fid(uint32_t fid, struct hs_frame *frame) {
 static int watch_sample(struct mount_attr *a, const uint8_t *body) {
   struct hs_watch_stamp stamp = {
     .path = get64(body + 13), .version = get32(body + 9),
-    .size = get64(body + 49), .mtime_sec = get64(body + 81),
-    .mtime_nsec = (uint32_t)get64(body + 89),
+    .size = get64(body + 49), .mtime_sec = get64(body + HS_MTIME_SEC),
+    .mtime_nsec = (uint32_t)get64(body + HS_MTIME_NS),
   };
-  return hs_watch_sample(&a->watch, (get64(body) & 0x240) == 0x240 &&
-                         get64(body + 89) < 1000000000, stamp);
+  return hs_watch_sample(&a->watch, hs_attr_watchable(body), stamp);
 }
 
 static void watch_tick(void) {
@@ -186,19 +186,19 @@ static void refresh_metadata(iofunc_attr_t *attr, const uint8_t *body) {
   attr->inode = (ino_t)get64(body + 13); /* qid.path */
   if (valid & UINT64_C(0x200))
     attr->nbytes = get64(body + 49);
-  if ((valid & UINT64_C(0x20)) && get64(body + 73) < 1000000000) {
-    attr->atime = (time_t)get64(body + 65);
-    attr->atime_ns = (unsigned)get64(body + 73);
+  if ((valid & UINT64_C(0x20)) && get64(body + HS_ATIME_NS) < 1000000000) {
+    attr->atime = (time_t)get64(body + HS_ATIME_SEC);
+    attr->atime_ns = (unsigned)get64(body + HS_ATIME_NS);
     attr->flags &= ~IOFUNC_ATTR_ATIME;
   }
-  if ((valid & UINT64_C(0x40)) && get64(body + 89) < 1000000000) {
-    attr->mtime = (time_t)get64(body + 81);
-    attr->mtime_ns = (unsigned)get64(body + 89);
+  if ((valid & UINT64_C(0x40)) && get64(body + HS_MTIME_NS) < 1000000000) {
+    attr->mtime = (time_t)get64(body + HS_MTIME_SEC);
+    attr->mtime_ns = (unsigned)get64(body + HS_MTIME_NS);
     attr->flags &= ~IOFUNC_ATTR_MTIME;
   }
-  if ((valid & UINT64_C(0x80)) && get64(body + 105) < 1000000000) {
-    attr->ctime = (time_t)get64(body + 97);
-    attr->ctime_ns = (unsigned)get64(body + 105);
+  if ((valid & UINT64_C(0x80)) && get64(body + HS_CTIME_NS) < 1000000000) {
+    attr->ctime = (time_t)get64(body + HS_CTIME_SEC);
+    attr->ctime_ns = (unsigned)get64(body + HS_CTIME_NS);
     attr->flags &= ~IOFUNC_ATTR_CTIME;
   }
 }

@@ -54,3 +54,23 @@ metadata validity are concrete ways for baseline to succeed without arming,
 but the capture cannot prove either occurred or that the callback was
 entered. The native result remains FAIL; no instrumentation, rebuild or
 boot was run.
+
+## Wire-layout correction (2026-12-09, host only)
+
+The retained native serial command opened `/mnt/host/config.txt` under
+the same mountpoint the owner used; the expected relative watch key is
+`config.txt`. The retained host corpus contains that regular file with
+size 28 and mtime 1796836053. No raw Rgetattr reply was retained.
+[QEMU's local 9P server implementation](https://github.com/qemu/qemu/blob/v8.2.2/hw/9pfs/9p.c#L1258-L1284)
+copies both fields from stat and marks them valid in the BASIC mask
+(0x7ff); HostShare requested that mask. This is source plus corpus
+evidence, not a capture of the failed boot's reply.
+
+The decoder was one 64-bit field early: after blocks, atime starts at
+body offset 73 and mtime at 89. The watch gate read offset 89 as mtime
+nanoseconds. With the corpus timestamp this compares 1796836053 against
+1000000000, rejects the metadata, and leaves the watch uninitialized.
+The notify callback would then return EIO rather than arm. The host fix
+corrects the timestamp offsets in watch and stat, with a wire-layout
+fixture that uses a modern epoch timestamp. The native result is still
+FAIL; no native rebuild or retest was performed.
