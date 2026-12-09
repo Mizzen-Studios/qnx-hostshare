@@ -73,7 +73,9 @@ The QNX resource manager exposes read-only host files via virtio-9p, PCI and int
 
 Developed with an AI coding agent under human direction: implementation, tests, documentation and evidence review were AI-assisted. HOST checks and recorded native receipts support only their stated scope; AI output is not independent human learner validation, attestation or QNX acceptance.
 
-**December R2 scope (host-tested components; QNX not verified):**
-between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive.
-This excludes transport-owner death, mid-request replay, and IRQ/MSI-X release
-after owner death.
+**December stock acceptance:** [F2 and R2 stock receipt](docs/acceptance/hostshare-f2-layout-stock-20261209/RESULT.md) · [acceptance index](docs/acceptance/README.md).
+
+- **F2:** five paced changes, 31.575 seconds after final arm, contender refused, watcher slot reused after close and disconnect.
+- **R2:** between-request worker replacement with PCI/IRQ/DMA owner alive, same descriptor resumed and completed checksum-matched 1 MiB, conformance passed. This excludes transport-owner death, mid-request replay, and IRQ/MSI-X release after owner death.
+
+Host objdump did not decode the ELF; readelf identified x86-64. Full guest OS shutdown was not independently established.
