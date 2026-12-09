@@ -45,6 +45,18 @@ class FeatureA(unittest.TestCase):
   finally:child.terminate();child.wait(3);child.stdin.close();child.stdout.close();path.unlink(missing_ok=True)
  def test_full51528_exact_guest_view_not_acks(self):
   result=self.trial((bytes(range(256))*202)[:51528]);self.assertEqual(result['acks'],271)
+ def test_serial_chunk_budget_covers_full_guest_path_and_counter_width(self):
+  payload=bytes(range(256))*1024
+  path='/data/hs-'+'a'*32+'/'+('x'*24)
+  logs=[]
+  def exchange(wire,marker,timeout):
+   self.assertLessEqual(len(wire),LINE_BYTES)
+   self.assertEqual(wire.count(b'\n'),1)
+   return marker+b'\n'
+  result=transfer(payload,path,exchange,logs.append,readback=lambda *_:payload)
+  self.assertLess(result['chunk_bytes'],192)
+  self.assertEqual(result['max_command_bytes'],LINE_BYTES)
+  self.assertEqual([e['offset'] for e in logs if e['event']=='ack'][-1],len(payload))
  def test_rejected_probe_aborts_before_init(self):
   with self.assertRaises(ValueError):self.trial(b'known bytes',fault='truncated')
  def test_corrupt_bytes_never_verified(self):

@@ -1,7 +1,7 @@
 # Shared serial staging and detached runner
 
-Host-only evidence. No native boot was admitted or attempted. The prior
-interrupted R2 receipt is unchanged and its cause remains unverified. The
+The rehearsals below are host-only. The [extra R2 stock boot](acceptance/hostshare-r2-20261209/RESULT.md)
+failed at host-side staging; the prior interrupted R2 receipt is unchanged. The
 pinned stock evidence does not establish a guest-readable alternate media
 route; HostShare's own working mount cannot bootstrap HostShare.
 
@@ -14,7 +14,8 @@ route; HostShare's own working mount cannot bootstrap HostShare.
   returns a standalone ACK before destination initialization. Failure
   aborts; no smaller-chunk fallback or retry.
 - Stage at most 256 KiB per file with up to **192 data bytes** per octal
-  command. Require one exact standalone nonce/sequence/offset ACK for each
+  command, sized before writing to fit the actual destination and counter
+  widths. Require one exact standalone nonce/sequence/offset ACK for each
   invocation, under a 900s global budget. HostShare uses 20s per exchange
   and paces at most 96 wire bytes per burst with 10ms spacing. Never retry
   writes. ACKs are not file-integrity evidence.

@@ -1,0 +1,58 @@
+{
+  "lane": "STABLE_WORKER",
+  "scope": "between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive",
+  "excludes": [
+    "transport-owner death",
+    "mid-request replay",
+    "IRQ/MSI-X release after owner death"
+  ],
+  "status": "FAIL",
+  "source_sha": "0a4497859271e3a91001291bb1113088d8b84617",
+  "build_source_sha": "f8b3037af6aeeed769e9975575ed17c08df08776",
+  "attempt_id": "hostshare-r2-a7c1d3dccbd847f68a80342042b44738",
+  "phases_seconds": {
+    "preflight": 90,
+    "startup": 180,
+    "staging": 900,
+    "acceptance": 550
+  },
+  "teardown_reserve_seconds": 80,
+  "elf_sha256": "cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953",
+  "manifest_sha256": "8876cdff101eb3c6ba5814b90d17ca102f1468d082b34db0746b4b3a536a8c08",
+  "sdk_receipt_sha256": "ae181daa42998a9166f09c1a4a13516041f93fe6b546c70eaaaf919c45cbc50a",
+  "image_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "image_sha256_after": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256_after": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "caps": {
+    "cpu.max": "100000 100000",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0"
+  },
+  "nice": 15,
+  "reserve_bytes": 67108864,
+  "memory_peak": 292241408,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0\n",
+  "f2": {
+    "status": "NOT_REQUESTED"
+  },
+  "qemu_exit_rc": 0,
+  "stopped_reaped": true,
+  "error_type": "ValueError",
+  "conformance": false,
+  "normal_stop": false,
+  "stock_boots": 1,
+  "new_sdk_launches": 0,
+  "remaining_authorized_boots": 0,
+  "stage_failure": "host wire command bound",
+  "last_acknowledged_sequence": 1,
+  "last_acknowledged_payload_offset": 0,
+  "guest_readback_completed": false,
+  "service_exit_status": 1,
+  "service_subtree_empty": true,
+  "lease_store_cleared_after_reap": true,
+  "canonical_lease_reacquired_and_released": true,
+  "qemu_census_empty": true,
+  "sdk_queue_empty": true,
+  "census_utc": "2026-12-09T01:30:29Z"
+}

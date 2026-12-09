@@ -3,8 +3,8 @@
 Scope: **between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive**.
 This excludes transport-owner death, mid-request replay, and IRQ/MSI-X release
 after owner death. This is not the historical broad R2 pass. R1 and its
-receipts and default invocation stay unchanged. The final authorized stock
-target boot was consumed; see the [interrupted target receipt](acceptance/hostshare-r2-20261208/RESULT.md).
+receipts and default invocation stay unchanged. Both authorized attempts were consumed. See the [prior interrupted target](acceptance/hostshare-r2-20261208/RESULT.md)
+and [extra target staging failure](acceptance/hostshare-r2-20261209/RESULT.md).
 The procedure below is retained for reference, not authorization for a retry.
 
 The capped `tools/run-native-suite.sh` now dispatches the harness via

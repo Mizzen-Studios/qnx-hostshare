@@ -40,10 +40,21 @@ def transfer(payload, destination, exchange, log, *, readback, chunk_bytes=CHUNK
     deadline = clock() + budget
     seq = offset = maximum = 0
 
+    def ack_tail(sequence, end_offset):
+        return f" && printf '\\nRT_%s_%s_%s\\n' '{nonce}' '{sequence}' '{end_offset}'\n"
+
+    # Account for the real path and the widest possible counters before any
+    # write. Even one-byte chunks cannot advance seq past len(payload)+1.
+    append = "' >> " + destination
+    available = LINE_BYTES - len("printf '" + append + ack_tail(len(payload) + 1, len(payload)))
+    chunk_bytes = min(chunk_bytes, available // 4)
+    if chunk_bytes < 1:
+        raise ValueError('no data fits command bound')
+
     def request(body, end_offset, phase, pad=False):
         nonlocal seq, offset, maximum
         marker = ('RT_%s_%d_%d' % (nonce, seq, end_offset)).encode()
-        tail = f" && printf '\\nRT_%s_%s_%s\\n' '{nonce}' '{seq}' '{end_offset}'\n"
+        tail = ack_tail(seq, end_offset)
         if pad:
             # Non-mutating, late check on the received argument and exact boundary.
             # Use the same TTY, pacing and shell as payload commands.
@@ -75,7 +86,7 @@ def transfer(payload, destination, exchange, log, *, readback, chunk_bytes=CHUNK
         for i in range(0, len(payload), chunk_bytes):
             block = payload[i:i+chunk_bytes]
             octal = ''.join('\\%03o' % b for b in block)
-            request("printf '" + octal + "' >> " + destination, i + len(block), 'data')
+            request("printf '" + octal + append, i + len(block), 'data')
         remaining = min(120, deadline - clock())
         if remaining <= 0:
             raise TimeoutError('readback budget')
