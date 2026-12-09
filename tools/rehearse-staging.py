@@ -1,12 +1,14 @@
-"""Host pipe rehearsal of the actual HostShare exchange/od callbacks; no guest."""
+"""Echo-enabled Linux PTY rehearsal of the actual HostShare exchange/od callbacks; no guest."""
 import argparse
 import ast
 import hashlib
 import os
 from pathlib import Path
+import pty
 import select
 import subprocess
 import tempfile
+import termios
 import time
 from types import SimpleNamespace
 import uuid
@@ -42,11 +44,19 @@ def main():
     assert len(guest_wire) == len(host_wire)
     serial = bytearray()
     started = time.monotonic()
-    report = {'status': 'FAILED', 'scope': 'HOST_PIPE_NOT_QNX'}
+    report = {'status': 'FAILED', 'scope': 'HOST_LINUX_TTY_NOT_QNX',
+              'echo_enabled': True, 'target': destination}
+    master, slave = pty.openpty()
+    attrs = termios.tcgetattr(slave)
+    attrs[3] |= termios.ECHO
+    termios.tcsetattr(slave, termios.TCSANOW, attrs)
     with (args.receipt / 'events.jsonl').open('x') as log, subprocess.Popen(
-            ['/bin/sh'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT) as child:
+            ['/bin/sh', '-c', '. /dev/stdin'], stdin=slave, stdout=slave,
+            stderr=slave) as child:
         import json
+        os.close(slave)
+        child.stdin = os.fdopen(master, 'wb', buffering=0)
+        echoes = 0
 
         def event(item):
             log.write(json.dumps(item) + '\n')
@@ -54,8 +64,8 @@ def main():
             os.fsync(log.fileno())
 
         def drain(timeout=.05):
-            if select.select([child.stdout], [], [], timeout)[0]:
-                b = os.read(child.stdout.fileno(), 65536)
+            for fd in select.select([child.stdin], [], [], timeout)[0]:
+                b = os.read(fd.fileno(), 65536)
                 if not b:
                     raise RuntimeError('host shell exited')
                 serial.extend(b)
@@ -74,23 +84,39 @@ def main():
         send = scope['send']
 
         def map_send(wire, deadline):
-            return send(wire.replace(guest_wire, host_wire), deadline)
+            nonlocal echoes
+            wire = wire.replace(guest_wire, host_wire)
+            start = len(serial)
+            send(wire, deadline)
+            expected = wire.rstrip(b'\n') + b'\r\n'
+            while expected not in serial[start:]:
+                drain(min(.05, remaining(deadline, time.monotonic())))
+            echoes += 1
 
         scope['send'] = map_send
         try:
             report.update(scope['stage'](payload, destination, 900))
             if hashlib.sha256(path.read_bytes()).hexdigest() != args.sha256:
                 raise RuntimeError('independent file hash mismatch')
+            if echoes != report['acks'] + 1:
+                raise RuntimeError('echo count does not cover every command')
+            report['echoed_commands'] = echoes
             report['status'] = 'VERIFIED'
         finally:
+            if path.is_file():
+                actual = path.read_bytes()
+                report['independent_file_bytes'] = len(actual)
+                report['independent_file_sha256'] = hashlib.sha256(actual).hexdigest()
             child.terminate()
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+            report["shell_reaped"] = child.returncode is not None
             path.unlink(missing_ok=True)
             local.rmdir()
+            report["destinations_absent"] = not local.exists()
             report['seconds'] = round(time.monotonic() - started, 3)
             put(args.receipt / 'result.json', report)
 
