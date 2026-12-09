@@ -1,9 +1,11 @@
-# R2 acceptance preparation — host only, native NOT_RUN
+# R2 acceptance runbook — stock target FAIL / INCOMPLETE
 
 Scope: **between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive**.
 This excludes transport-owner death, mid-request replay, and IRQ/MSI-X release
 after owner death. This is not the historical broad R2 pass. R1 and its
-receipts and default invocation stay unchanged.
+receipts and default invocation stay unchanged. The final authorized stock
+target boot was consumed; see the [interrupted target receipt](acceptance/hostshare-r2-20261208/RESULT.md).
+The procedure below is retained for reference, not authorization for a retry.
 
 The capped `tools/run-native-suite.sh` now dispatches the harness via
 `--stable-worker`, without a PCI probe, R1 retry, diagnostic kill lane, or
@@ -90,4 +92,5 @@ Host rehearsal uses scripted serial replies and a real local POSIX checksum,
 portable reader and exact-od parser checks. It does **not** establish native
 timing, target behavior or an admission decision. The allowlisted sanitized
 receipt preserves scope, exclusions and gate results; raw private serial
-and payload bytes are never published. No native gates have run.
+and payload bytes are never published. The interrupted target did not reach
+the stable-worker native acceptance checks.
