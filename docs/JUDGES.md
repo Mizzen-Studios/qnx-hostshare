@@ -47,16 +47,13 @@ Host tests exercise models, the portable C core, fixture consistency, launch
 preflight guards and documentation recipes. They do **not** run or prove the
 QNX resource manager, PCI interrupts or native crash recovery.
 
-## Optional licensed reproduction
+## Review recorded stock results
 
-[Exact prerequisites, fresh ELF/source manifest and ordinary stock route](RUN_NATIVE.md).
-Existing licensed SDK and trusted external images are required, not downloaded
-by the launcher. Use one shared native lock and stop/reap SDK/guest work first.
-The ordinary route omits --midread and tests data/host edit/cooperative stop,
-not server death. The unchanged historical --midread diagnostic knowingly
-exits1 on the accepted ESRCH3 observation; keep it separate from first use.
-
-No new native execution, media or acceptance claim is made by this judge path.
+Start with `make host-check` (no guest or SDK), then read the
+[acceptance index](acceptance/README.md). November's developer-loop pass
+and December's scoped F2/R2 pass are separate runs. The legacy native
+quickstart is historical: the current launcher refuses that route before
+QEMU. The receipt is not an independent native reproduction.
 
 ## Configurable read-only handoff — 19 November
 

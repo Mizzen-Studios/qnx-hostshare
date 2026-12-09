@@ -84,9 +84,9 @@ print(json.dumps(dict(zip(('ifs.bin','disk-qemu'),
 PY
 ~~~
 
-Launch stock directly after setup, fresh ELF/source binding (recipe below), and
-pin creation; no historical run is needed. This ordinary route checks data,
-host-edit visibility, denied writes and cooperative stop, **not server death**:
+Historical stock invocation (inspection only). The current launcher refuses
+this legacy route before QEMU. Use `make host-check` for host verification
+and the [acceptance index](acceptance/README.md) for recorded native results.
 
 ~~~sh
 export HS_SERVICE_RECEIPT=/absolute/private/path/to/a/fresh-receipt
