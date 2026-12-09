@@ -21,3 +21,16 @@ followed. A separate shared-guard idle check returned 0 and QEMU census
 found zero processes. No runner terminal verdict, guest shutdown, cap
 measurement, or guard reap exists for this non-dispatched attempt.
 Neither CANopy nor EDU was launched.
+
+## Input trace and correction
+
+A later read-only hash check identified the refused IFS in the generic
+`qnx-native` staging directory; its paired disk also does not match the
+stock pin (SHA-256
+`903598ddfcc0a3fc2f4a1907872676033f29e333cd02b5db4d5f460cd387f516`).
+Both files in the retained November 13 stock output directory independently
+match the original stock pin pair. The F2 launcher now requires an explicit
+absolute `--stock-dir` with both files and ignores inherited image/disk
+environment paths. It requires the historical pin pair and still verifies
+the files before dispatch; the guarded runner verifies them again.
+No image was modified.

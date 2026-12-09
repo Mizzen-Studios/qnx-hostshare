@@ -26,8 +26,8 @@ See [sanitized measurements](receipt.json).
 
 ## Admission
 
-`python3 tools/f2_guarded_launch.py STOCK_PIN EXACT_HOST_CI_RUN` is a
-non-dispatching host preflight. Set the absolute artifact and receipt-base
+`python3 tools/f2_guarded_launch.py STOCK_PIN EXACT_HOST_CI_RUN --stock-dir ABSOLUTE_STOCK_OUTPUT` is a
+non-dispatching host preflight. Set the absolute ELF, manifest and receipt-base
 paths as for R2, and bind the exact clean checkout with
 `HS_STABLE_ADMITTED_SHA` and the F2 manifest with
 `HS_STABLE_MANIFEST_SHA256`. It pins the retained F2 build and ELF, verifies
