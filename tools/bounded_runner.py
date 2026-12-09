@@ -37,8 +37,8 @@ def read(path):
 def launch(receipt, seconds, argv, env=None, cwd=None, *, custody=False):
     receipt = receipt.resolve()
     cwd = Path(cwd or Path.cwd()).resolve()
-    if not argv or not 1 <= seconds <= 1800:
-        raise ValueError('expected command and runtime bound of 1–1800 seconds')
+    if not argv or not 1 <= seconds <= 1810:
+        raise ValueError('expected command and outer runtime bound of 1–1810 seconds')
     os.umask(0o077)
     receipt.mkdir(mode=0o700, parents=True, exist_ok=False)
     unit = 'qnx-run-' + uuid.uuid4().hex + '.service'

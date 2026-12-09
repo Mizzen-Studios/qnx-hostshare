@@ -1,3 +1,4 @@
+raise SystemExit('Retired historical route: shared QNX host guard required')
 import time,subprocess
 from pathlib import Path
 root=Path(__file__).resolve().parents[1];ready=root/'.local/irq-restart-20261113/sdk2/SDK_READY';out=root/'docs/acceptance/irq-restart-20261113/sdk2'

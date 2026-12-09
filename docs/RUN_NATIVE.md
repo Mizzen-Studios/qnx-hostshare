@@ -1,5 +1,7 @@
 # Exact bounded native launch (no routing rewrite)
 
+> Historical recipes below are frozen in this checkout; only the [guarded stock R2 route](R2_PAYLOAD_GATE.md) can be admitted after coordinated cutover.
+
 Installation-specific QNX8/QEMU readonly feasibility suite, not a production
 filesystem or SDK installer. Historical results and failures stay immutable.
 The earlier stock-OOM dependency block is superseded **only for this repeat** by

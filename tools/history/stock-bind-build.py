@@ -1,3 +1,4 @@
+raise SystemExit('Retired historical route: shared QNX host guard required')
 from pathlib import Path
 import hashlib,json,socket,shutil
 r=Path(__file__).resolve().parents[1];base=r/'docs/acceptance/stock-repeat-20261113';shared=Path('/home/ubuntu/qnx-host/guest/shared/hostshare-stock-repeat-20261113')

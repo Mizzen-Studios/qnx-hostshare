@@ -7,6 +7,7 @@ options=parser.parse_args()
 root=Path(__file__).resolve().parents[1];base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs')));base.mkdir(parents=True,exist_ok=True)
 assert re.fullmatch(r'[A-Za-z0-9_-]+',options.run_id)
 out=base/options.run_id;out.mkdir(exist_ok=False)
+raise SystemExit('Retired historical route: shared QNX host guard required')
 lock=open('/home/ubuntu/qnx-host/native-test.lock','a');fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 assert subprocess.run(['pgrep','-f','^qemu-system-'],stdout=subprocess.DEVNULL).returncode==1
 cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))

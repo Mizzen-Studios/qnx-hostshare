@@ -1,5 +1,7 @@
 # Dated project history
 
+> Historical recipes below are frozen in this checkout; only the [guarded stock R2 route](R2_PAYLOAD_GATE.md) can be admitted after coordinated cutover.
+
 Archived README narrative through 20 November 2026. Historical counts, private-state instructions and native outcomes describe their own checkpoints, not current status. See [current judge entry](../README.md). No raw receipts were rewritten.
 
 # QNX HostShare

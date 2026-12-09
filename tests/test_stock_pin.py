@@ -21,18 +21,18 @@ class StockPinTests(unittest.TestCase):
          json.dumps(good)[:-1]+',"ifs.bin":"'+good['ifs.bin']+'"}', ' '*4097]
   for case in cases:
    with self.subTest(case=case[:40]),self.assertRaises((ValueError,TypeError)):self.check_pin(case)
- def test_invalid_pin_exits_before_guest_prerequisites(self):
+ def test_retired_stock_lane_exits_before_guest_prerequisites(self):
   with tempfile.TemporaryDirectory(dir=ROOT/'.local') as d:
    p=Path(d)/'bad.json';p.write_text('{}')
    result=subprocess.run(['python3',str(ROOT/'tools/run-native-suite.py'),'--image-kind','stock','--run-id','host-test','--stock-pin',str(p)],capture_output=True,text=True,env={'PATH':os.environ['PATH']})
-   self.assertNotEqual(result.returncode,0);self.assertIn('stock pin requires',result.stderr)
+   self.assertNotEqual(result.returncode,0);self.assertIn('Legacy native lanes are frozen',result.stderr)
  def test_stock_only_option(self):
   result=subprocess.run(['python3',str(ROOT/'tools/run-native-suite.py'),'--image-kind','historical','--run-id','host-test','--stock-pin','missing'],capture_output=True,text=True)
   self.assertEqual(result.returncode,2)
- def test_shell_absolute_lock_validation_without_systemd(self):
+ def test_shell_refuses_legacy_lock_route_without_systemd(self):
   env={'PATH':os.environ['PATH'],'HS_ELF':__file__,'HS_IFS':__file__,'HS_DISK':__file__,'HS_BUILD_MANIFEST':__file__,'HS_LOCK':'relative'}
   result=subprocess.run(['sh',str(ROOT/'tools/run-native-suite.sh')],capture_output=True,text=True,env=env)
-  self.assertEqual(result.returncode,2);self.assertIn('HS_LOCK must be absolute',result.stderr)
+  self.assertEqual(result.returncode,2);self.assertIn('Legacy native lanes are frozen',result.stderr)
 
  def test_real_file_hashes_and_mismatch(self):
   with tempfile.TemporaryDirectory(dir=ROOT/'.local') as d:

@@ -1,4 +1,5 @@
 """One bounded SDK compile attempt; lease retained through STOP/reap. No image build."""
+raise SystemExit('Retired historical route: shared QNX host guard required')
 import fcntl,hashlib,json,os,shutil,subprocess,time
 from pathlib import Path
 root=Path(__file__).resolve().parents[2]

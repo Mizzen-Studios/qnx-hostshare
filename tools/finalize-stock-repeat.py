@@ -1,4 +1,5 @@
 """Finalize only after every SDK/native process is stopped; preserve all attempts."""
+raise SystemExit('Retired historical route: shared QNX host guard required')
 from pathlib import Path
 import fcntl,hashlib,json,subprocess,time
 r=Path(__file__).resolve().parents[1];b=r/'docs/acceptance/stock-repeat-20261113'

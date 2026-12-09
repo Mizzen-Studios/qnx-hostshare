@@ -103,13 +103,13 @@ class RunnerRehearsal(unittest.TestCase):
             shim.chmod(0o700)
             env = {"PATH": tmp + ":" + os.environ["PATH"], "HS_SERVICE_RECEIPT": tmp + "/receipt",
                    **dict.fromkeys(("HS_ELF", "HS_IFS", "HS_DISK", "HS_BUILD_MANIFEST"), str(shim))}
-            for opt in ([], ["--with-f2"]):
-                result = subprocess.check_output(
-                    ["sh", str(ROOT / "tools/run-native-suite.sh"), "--stable-worker", *opt],
-                    env=env, text=True).splitlines()
-                self.assertEqual(result, [
-                    "tools/bounded_runner.py", "launch", tmp + "/receipt", "--seconds",
-                    "1800", "--forward-prefix", "HS_", "--custody", "--", "python3", "tools/run-native-suite.py", "--stable-worker", *opt])
+            args = ["sh", str(ROOT / "tools/run-native-suite.sh"), "--stable-worker"]
+            result = subprocess.check_output(args, env=env, text=True).splitlines()
+            self.assertEqual(result, ["tools/r2_guarded_launch.py", tmp + "/receipt", "--stable-worker"])
+            denied = subprocess.run(args + ["--with-f2"], env=env, capture_output=True, text=True)
+            self.assertEqual(denied.returncode, 2)
+            self.assertIn("F2 is not included", denied.stderr)
+            self.assertEqual(denied.stdout, "")
 
     def test_checksum_mismatch_still_detaches(self):
         calls, report = self.exercise(bad="checksum")

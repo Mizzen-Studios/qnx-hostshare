@@ -1,5 +1,5 @@
 """Bounded native readonly suite; explicit image kind, no IRQ routing changes."""
-import argparse,base64,fcntl,hashlib,json,os,re,select,selectors,subprocess,time
+import argparse,base64,hashlib,json,os,re,select,selectors,subprocess,time
 from pathlib import Path
 from handoff_oracle import verify as verify_conformance
 from handoff_preflight import config
@@ -8,8 +8,9 @@ from serial_readback import transfer,parse_readback
 import boot_handoff,offline_boot,boot_runtime,split_r1,stable_worker_acceptance,config_reload_acceptance
 import importlib.util
 _dev_spec=importlib.util.spec_from_file_location("dev_loop",Path(__file__).with_name("dev-loop.py"));dev_loop=importlib.util.module_from_spec(_dev_spec);_dev_spec.loader.exec_module(dev_loop)
-from bounded_runner import read as read_receipt, retain_lock
+from bounded_runner import read as read_receipt, put
 from stable_admission import PHASE_SECONDS, GUEST_TEARDOWN, HOST_TEARDOWN, SERVICE_SECONDS, new_attempt, remaining, validate
+from r2_host_guard import GUARD, OUTER_SECONDS, require as require_guard, check_conflicts
 from stock_pin import load_stock_pin,HISTORICAL_STOCK,verify_stock_files
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--boot-stage',choices=['prepare','verify'])
@@ -48,14 +49,16 @@ if o.stable_worker:
  if not re.fullmatch(r'[0-9a-f]{40}',admitted):
   p.error('stable-worker requires the coordinator-admitted source SHA')
  if o.with_f2:p.error('F2 is not included in this stable-worker runner')
- if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
-  p.error('stable-worker must acquire the canonical shared lock itself')
+ if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK'):
+  p.error('stable-worker rejects raw or borrowed leases')
 if o.conformance and o.midread:p.error('--conformance is independent of the legacy death diagnostic')
 if o.stock_pin and o.image_kind!='stock':p.error('--stock-pin requires --image-kind stock')
 if o.boot_stage and (o.image_kind!='stock' or o.midread or not o.boot_overlay):p.error('boot stages require stock, overlay and no death lane')
 if not o.boot_stage and any((o.boot_overlay,o.boot_pin,o.dev_app,o.dev_manifest)):p.error('boot-only options require boot stage')
 if o.boot_stage=='verify' and not all((o.boot_pin,o.dev_app,o.dev_manifest,o.conformance)):p.error('verify requires boot pin, built client and conformance')
 if o.offline_original and (o.boot_stage!='verify' or o.stock_pin):p.error('offline-original requires verify without stock-pin')
+if not o.stable_worker:p.error('Legacy native lanes are frozen during guard cutover')
+guard_attempt=require_guard()
 stock_expected=load_stock_pin(o.stock_pin) if o.stock_pin else HISTORICAL_STOCK
 os.umask(0o077)
 cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))
@@ -73,11 +76,11 @@ if o.stable_worker:
  service_receipt=Path(os.environ['BOUNDED_RECEIPT'])
  service=read_receipt(service_receipt/'request.json')
  service_start=read_receipt(service_receipt/'started.json')
- assert service['unit']==cg.name and service_start['pid']==os.getpid()
- assert service['runtime_seconds']==SERVICE_SECONDS and service['custody']
- runtime_us=subprocess.check_output(['systemctl','--user','show',cg.name,'-p','RuntimeMaxUSec','--value'],text=True,timeout=5).strip()
- # --timestamp=us does not affect systemctl timespans: 1800s displays as 30min.
- assert runtime_us=='30min','unexpected systemd runtime cap'
+ assert service['unit']==cg.name and service_start['pid']!=os.getpid()
+ assert service['runtime_seconds']==OUTER_SECONDS and not service['custody']
+ assert read_receipt(service_receipt/'command-private.json')['argv'][0]==GUARD[0]
+ runtime=subprocess.check_output(['systemctl','--user','show',cg.name,'-p','RuntimeMaxUSec','--value'],text=True,timeout=5).strip()
+ assert runtime=='30min 10s','unexpected outer systemd runtime cap'
  service_started=service_start['monotonic']
  hard_end=service_started+SERVICE_SECONDS
  work_end=hard_end-GUEST_TEARDOWN-HOST_TEARDOWN
@@ -86,6 +89,7 @@ base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolv
 assert base==root or root in base.parents,'receipts must remain workspace-local'
 if o.stable_worker:
  out, stable_guest=new_attempt(base,cg.name)
+ put(service_receipt/'guard-attempt.json', {'attempt':guard_attempt, 'unit':cg.name, 'native_receipt':str(out)})
 else:
  base.mkdir(parents=True,exist_ok=True);out=base/o.run_id;out.mkdir(exist_ok=False)
 h=lambda q:hashlib.sha256(q.read_bytes()).hexdigest()
@@ -116,21 +120,9 @@ assert h(root/'tools/recording_transport/__init__.py')==vendor['sha256'],'shared
 if o.image_kind=='stock' and not o.offline_original:
  expected=stock_expected
  verify_stock_files(image,disk,expected)
-lock=open(os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock'),'a')
-if os.environ.get('HS_PARENT_LEASE_PID'):
- owner=int(os.environ['HS_PARENT_LEASE_PID'])
- assert Path('/proc/%d/cmdline'%owner).read_bytes().split(b'\0')[1:2]==[str(root/'tools/handoff-sdk-owner.py').encode()] or Path('/proc/%d/cmdline'%owner).read_bytes().split(b'\0')[1:2]==[b'tools/handoff-sdk-owner.py'],'unexpected lease owner'
- # Prove a live exclusive lease still exists; never silently bypass a free lock.
- try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
- except BlockingIOError:pass
- else:raise RuntimeError('parent lease not held')
-elif o.stable_worker:retain_lock(lock,service_receipt)
-else:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-assert subprocess.run(['pgrep','-f','^qemu-system-'],stdout=subprocess.DEVNULL).returncode==1
+check_conflicts()
 available=next(int(x.split()[1]) for x in Path('/proc/meminfo').read_text().splitlines() if x.startswith('MemAvailable:'))
 assert available>=2162688,'host headroom below2GiB+reserve64'
-queue=Path('/home/ubuntu/qnx-host/guest/shared/queue')
-assert not list(queue.glob('*.sh')),'pending SDK jobs'
 if o.boot_stage and root not in o.boot_overlay.absolute().parents:raise ValueError('overlay must remain workspace-local')
 if o.boot_stage=='prepare':boot_handoff.create_overlay(o.boot_overlay,disk)
 if o.boot_stage=='verify':
@@ -164,7 +156,7 @@ if o.boot_stage:
 # Explicit documented device topology, not a mid-run rerouting/fallback.
 args+=['-nic','none','-device','virtio-rng-pci'] if o.image_kind=='stock' else ['-nic','user,model=virtio-net-pci']
 args+=['-fsdev','local,id=f0,path='+str(corpus)+',security_model=none,readonly=on','-device','virtio-9p-pci,fsdev=f0,mount_tag='+o.tag+',disable-legacy=on']
-report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v2','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':120,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
+report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v2','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':120,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'outer_runtime':runtime,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
 if o.split_r1:
  report.update(lane='R1_SPLIT_NORMAL_ONLY',sdk_receipt_sha256=build['sdk_receipt_sha256'],recovery_tested=False)
 if o.stable_worker:
@@ -186,6 +178,8 @@ def event(value):
 if o.stable_worker:
  limit(1)
  start_phase('startup')
+check_conflicts()
+if require_guard()!=guard_attempt:raise RuntimeError('guard attempt changed')
 r=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT);sel=selectors.DefaultSelector();sel.register(r.stdout,selectors.EVENT_READ);serial=bytearray();samples=[];binary_window=None;staging=False
 def drain(timeout=.05):
  mem=int((cg/'memory.current').read_text());events=(cg/'memory.events').read_text()

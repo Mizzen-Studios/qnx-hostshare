@@ -1,4 +1,5 @@
 """One owned SDK boot. No retry; bounded monitor and mandatory cleanup."""
+raise SystemExit('Retired historical route: shared QNX host guard required')
 import fcntl,json,os,subprocess,time,re,hashlib
 from pathlib import Path
 root=Path(__file__).resolve().parents[1];out=root/'docs/acceptance/sdk-gate-20261112';local=root/'.local/sdk-gate-20261112'

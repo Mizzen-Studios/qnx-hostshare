@@ -1,4 +1,5 @@
 """Verify local evidence and write a factual, fail-closed wave receipt."""
+raise SystemExit('Retired historical route: shared QNX host guard required')
 from pathlib import Path
 import fcntl,hashlib,json,subprocess,time
 root=Path(__file__).resolve().parents[1];base=root/'docs/acceptance/mount-20261113'

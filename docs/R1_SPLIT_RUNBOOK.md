@@ -1,5 +1,7 @@
 # HostShare R1: split mount and normal detach
 
+> Historical recipes below are frozen in this checkout; only the [guarded stock R2 route](R2_PAYLOAD_GATE.md) can be admitted after coordinated cutover.
+
 **Target PASS (2026-12-08).** The [sanitized target receipt](acceptance/hostshare-r1-20261208/target-pass.json)
 records one stock QNX boot with the hash-bound retained ELF under an explicit
 target-only exception. Split mount, privilege and DMA identity, the independent

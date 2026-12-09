@@ -1,3 +1,4 @@
+raise SystemExit('Retired historical route: shared QNX host guard required')
 import os,subprocess,fcntl,time,json,selectors,hashlib
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]; out=root/'docs/acceptance/f0'
