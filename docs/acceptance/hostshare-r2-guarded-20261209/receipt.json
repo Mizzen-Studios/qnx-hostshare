@@ -1,0 +1,132 @@
+{
+  "lane": "STABLE_WORKER",
+  "scope": "between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive",
+  "excludes": [
+    "transport-owner death",
+    "mid-request replay",
+    "IRQ/MSI-X release after owner death"
+  ],
+  "status": "PASS_STABLE_WORKER",
+  "source_sha": "191087ea3876152740618f9462164cfb645fa62e",
+  "build_source_sha": "f8b3037af6aeeed769e9975575ed17c08df08776",
+  "phases_seconds": {
+    "preflight": 90,
+    "startup": 180,
+    "staging": 900,
+    "acceptance": 550
+  },
+  "teardown_reserve_seconds": 80,
+  "elf_sha256": "cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953",
+  "manifest_sha256": "8876cdff101eb3c6ba5814b90d17ca102f1468d082b34db0746b4b3a536a8c08",
+  "sdk_receipt_sha256": "ae181daa42998a9166f09c1a4a13516041f93fe6b546c70eaaaf919c45cbc50a",
+  "image_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "image_sha256_after": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256_after": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "caps": {
+    "cpu.max": "100000 100000",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0"
+  },
+  "nice": 15,
+  "reserve_bytes": 67108864,
+  "memory_peak": 673107968,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0\n",
+  "native_copy_byte_exact": true,
+  "same_fd": {
+    "fd": 3,
+    "boundary": 524293,
+    "bytes": 1048576,
+    "prefix_crc": 3169880193,
+    "crc": 2572415250,
+    "fixture_sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83"
+  },
+  "replacement": {
+    "epoch": 2,
+    "serial": 137,
+    "ring": 137
+  },
+  "checksum_1MiB": {
+    "passed": true,
+    "posix_cksum": 2572415250,
+    "bytes": 1048576,
+    "fixture_sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83"
+  },
+  "f2": {
+    "status": "NOT_REQUESTED"
+  },
+  "qemu_exit_rc": 0,
+  "stopped_reaped": true,
+  "conformance": {
+    "byte_cases": 288,
+    "directory_passes": 4,
+    "denied_opens": 5,
+    "passed": true,
+    "host_corpus_unchanged": true
+  },
+  "normal_stop": true,
+  "target": "stock QNX",
+  "stock_boots": 1,
+  "retries": 0,
+  "exact_source_ci_run": 48226571188,
+  "host_preflight": {
+    "status": "PAYLOAD_READY",
+    "staging": {
+      "status": "VERIFIED",
+      "scope": "HOST_LINUX_TTY_NOT_QNX",
+      "echo_enabled": true,
+      "bytes": 92880,
+      "sha256": "cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953",
+      "acks": 497,
+      "max_command_bytes": 896,
+      "integrity_method": "guest-od-exact-byte-compare-host-sha256",
+      "guest_hash_applet_used": false,
+      "verified_before_execution": true,
+      "chunk_bytes": 188,
+      "budget_seconds": 900,
+      "echoed_commands": 498,
+      "independent_file_bytes": 92880,
+      "independent_file_sha256": "cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953",
+      "shell_reaped": true,
+      "destinations_absent": true,
+      "seconds": 88.027
+    }
+  },
+  "guest_staging": {
+    "bytes": 92880,
+    "sha256": "cc4368a973755a67013c128a4a71c456ed5cf589f0fd5e8d0efdeea88c289953",
+    "acks": 497,
+    "max_command_bytes": 896,
+    "integrity_method": "guest-od-exact-byte-compare-host-sha256",
+    "guest_hash_applet_used": false,
+    "verified_before_execution": true,
+    "chunk_bytes": 188,
+    "budget_seconds": 899.9999881200492
+  },
+  "cooperative_stop": {
+    "passed": true,
+    "attempted": true
+  },
+  "irq_routing_mutated": false,
+  "guard": {
+    "terminal": {
+      "SERVICE_RESULT": "success",
+      "EXIT_CODE": "exited",
+      "EXIT_STATUS": "0"
+    },
+    "subtree_empty": true,
+    "basis": "captured-cgroup-removed",
+    "verdict": "reaped",
+    "independent_check": {
+      "utc": "2026-12-09T09:31:33Z",
+      "guard_idle": true,
+      "canonical_lease_reacquired_and_released": true,
+      "qemu_or_qvm_present": false,
+      "pending_sdk_jobs": false
+    }
+  },
+  "prior_failed_receipts": [
+    "../hostshare-r2-20261208/receipt.json",
+    "../hostshare-r2-20261209/receipt.json"
+  ]
+}
