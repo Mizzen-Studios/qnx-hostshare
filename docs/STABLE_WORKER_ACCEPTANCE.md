@@ -53,7 +53,7 @@ be proved, do not signal a guessed PID; the outer runner reaps its owned VM.
    QEMU, no queued SDK job, and the canonical lock held through reap. Use
    the existing 1-vCPU/512-MiB stock snapshot with no NIC, 100% CPU, nice 15,
    256-MiB TCG buffer, 2-GiB cgroup, no swap, and 64-MiB reserve. Do not use
-   Python optimization or invoke the Python launcher outside its capped scope.
+   Python optimization or invoke the Python launcher outside its detached capped service.
 3. **QNX evidence.** Confirm shell job/PID and signal semantics, actual
    serial od, split privilege/DMA/line IRQ identity, owner dispatch without
    an active request, exact old-worker reap and ring equality, the actual
@@ -73,6 +73,7 @@ be proved, do not signal a guessed PID; the outer runner reaps its owned VM.
 Only after target authorization, from a clean checkout of the admitted SHA:
 
 ```sh
+HS_SERVICE_RECEIPT="${HS_SERVICE_RECEIPT:?Choose a fresh private receipt path}" \
 HS_STABLE_ADMITTED_SHA="$ADMITTED_SHA" \
 HS_STABLE_MANIFEST_SHA256="$MANIFEST_SHA256" HS_STABLE_ELF_SHA256="$ELF_SHA256" \
 HS_ELF="$ELF" HS_BUILD_MANIFEST="$MANIFEST" HS_IFS="$IFS_IMAGE" HS_DISK="$DISK_IMAGE" \
@@ -94,3 +95,5 @@ timing, target behavior or an admission decision. The allowlisted sanitized
 receipt preserves scope, exclusions and gate results; raw private serial
 and payload bytes are never published. The interrupted target did not reach
 the stable-worker native acceptance checks.
+
+For detached launch and completion/reap checks, see [Serial staging](SERIAL_STAGING.md).

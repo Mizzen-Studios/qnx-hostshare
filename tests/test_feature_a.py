@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'tools'))
 import boot_handoff as boot
-from serial_readback import transfer,parse_readback
+from serial_readback import transfer,parse_readback,LINE_BYTES
 from recording_transport import match_lines
 spec=importlib.util.spec_from_file_location('dev_build',ROOT/'tools/dev-loop.py');dev=importlib.util.module_from_spec(spec);spec.loader.exec_module(dev)
 class FeatureA(unittest.TestCase):
@@ -15,7 +15,9 @@ class FeatureA(unittest.TestCase):
   child=subprocess.Popen(['/bin/sh'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
   path=Path('/tmp/hs-'+uuid.uuid4().hex[:16]);logs=[];clock=[0.0]
   def exchange(wire,marker,timeout):
-   self.assertLessEqual(len(wire),512);self.assertEqual(wire.count(b'\n'),1)
+   self.assertLessEqual(len(wire),LINE_BYTES);self.assertEqual(wire.count(b'\n'),1)
+   if fault=='truncated' and len(wire)==LINE_BYTES:
+    return b''  # Line rejected before touching the file.
    child.stdin.write(wire);child.stdin.flush();raw=b'';deadline=time.monotonic()+2
    while time.monotonic()<deadline:
     if select.select([child.stdout],[],[],.005)[0]:raw+=os.read(child.stdout.fileno(),65536)
@@ -42,7 +44,9 @@ class FeatureA(unittest.TestCase):
    self.assertEqual(logs[-1]['status'],'FAILED');raise
   finally:child.terminate();child.wait(3);child.stdin.close();child.stdout.close();path.unlink(missing_ok=True)
  def test_full51528_exact_guest_view_not_acks(self):
-  result=self.trial((bytes(range(256))*202)[:51528]);self.assertEqual(result['acks'],807)
+  result=self.trial((bytes(range(256))*202)[:51528]);self.assertEqual(result['acks'],271)
+ def test_rejected_probe_aborts_before_init(self):
+  with self.assertRaises(ValueError):self.trial(b'known bytes',fault='truncated')
  def test_corrupt_bytes_never_verified(self):
   with self.assertRaises(ValueError):self.trial(b'known bytes',fault='corrupt')
  def test_missing_od_fails_closed(self):

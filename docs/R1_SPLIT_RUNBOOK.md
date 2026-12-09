@@ -93,6 +93,7 @@ After a coordinator handoff and explicit target authorization, run once from
 that checkout with absolute artifact and pin paths:
 
 ```sh
+HS_SERVICE_RECEIPT="${HS_SERVICE_RECEIPT:?Choose a fresh private receipt path}" \
 HS_LOCK=/home/ubuntu/qnx-host/native-test.lock \
 HS_R1_ADMITTED_SHA="$ADMITTED_SHA" \
 HS_ELF="$ELF" HS_BUILD_MANIFEST="$MANIFEST" HS_IFS="$IFS_IMAGE" HS_DISK="$DISK_IMAGE" \
@@ -115,3 +116,5 @@ Retain private builder/serial artifacts locally. For an admitted target launch,
 the allowlisted `receipt-sanitized.json` records digest bindings, gate outcomes,
 caps and reap status, without payloads, local paths or raw logs. Preserve a
 separate sanitized failure note if preflight fails before launch.
+
+For detached launch and completion/reap checks, see [Serial staging](SERIAL_STAGING.md).

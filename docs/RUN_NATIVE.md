@@ -87,6 +87,7 @@ pin creation; no historical run is needed. This ordinary route checks data,
 host-edit visibility, denied writes and cooperative stop, **not server death**:
 
 ~~~sh
+export HS_SERVICE_RECEIPT=/absolute/private/path/to/a/fresh-receipt
 sh tools/run-native-suite.sh --image-kind stock --run-id cold-stock --stock-pin /absolute/path/to/stock-pin.json
 ~~~
 
@@ -109,6 +110,7 @@ stop/reap any prior guest before launching this separate optional run:
 ~~~sh
 export HS_IFS=/absolute/path/to/optional-historical-custom/incident.ifs
 export HS_DISK=/absolute/path/to/optional-historical-custom/disk-qemu
+export HS_SERVICE_RECEIPT=/absolute/private/path/to/a/fresh-receipt
 sh tools/run-native-suite.sh --image-kind historical --run-id cold-historical
 ~~~
 
@@ -210,3 +212,5 @@ malicious hardware safety or broad cache coherence.
 MSI-X is not proven (PCI_ERR_IRQ_CFG); skip MSI-X tests. Recorded idle and
 pending-read kill/remount are scoped HA only, not active-DMA crash safety.
 Timings are observations, not latency guarantees. The [public demo](https://youtu.be/O0SA7W6gFyE) is available; publication does not broaden these native acceptance claims.
+
+For detached launch and completion/reap checks, see [Serial staging](SERIAL_STAGING.md).

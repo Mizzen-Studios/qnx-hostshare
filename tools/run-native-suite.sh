@@ -11,5 +11,6 @@ cd "$(dirname "$0")/.."
 HS_LOCK=${HS_LOCK:-/home/ubuntu/qnx-host/native-test.lock}
 case "$HS_LOCK" in /*) ;; *) echo 'HS_LOCK must be absolute' >&2; exit 2;; esac
 export HS_LOCK
-# Selected lock remains exclusive across every guest lifetime.
-exec systemd-run --user --scope --quiet -p CPUQuota=100% -p MemoryMax=2G -p MemorySwapMax=0 nice -n 15 python3 tools/run-native-suite.py "$@"
+# The unit, not this shell, owns the complete runner and its exclusive lease.
+: "${HS_SERVICE_RECEIPT:?Set HS_SERVICE_RECEIPT to a fresh private receipt directory}"
+exec python3 tools/bounded_runner.py launch "$HS_SERVICE_RECEIPT" --seconds 1800 --forward-prefix HS_ -- python3 tools/run-native-suite.py "$@"

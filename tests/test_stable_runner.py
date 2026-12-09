@@ -98,19 +98,18 @@ class RunnerRehearsal(unittest.TestCase):
 
     def test_capped_wrapper_forwards_explicit_lane(self):
         with tempfile.TemporaryDirectory() as tmp:
-            shim = Path(tmp) / "systemd-run"
+            shim = Path(tmp) / "python3"
             shim.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             shim.chmod(0o700)
-            env = {"PATH": tmp + ":" + os.environ["PATH"],
+            env = {"PATH": tmp + ":" + os.environ["PATH"], "HS_SERVICE_RECEIPT": tmp + "/receipt",
                    **dict.fromkeys(("HS_ELF", "HS_IFS", "HS_DISK", "HS_BUILD_MANIFEST"), str(shim))}
             for opt in ([], ["--with-f2"]):
                 result = subprocess.check_output(
                     ["sh", str(ROOT / "tools/run-native-suite.sh"), "--stable-worker", *opt],
                     env=env, text=True).splitlines()
                 self.assertEqual(result, [
-                    "--user", "--scope", "--quiet", "-p", "CPUQuota=100%", "-p",
-                    "MemoryMax=2G", "-p", "MemorySwapMax=0", "nice", "-n", "15",
-                    "python3", "tools/run-native-suite.py", "--stable-worker", *opt])
+                    "tools/bounded_runner.py", "launch", tmp + "/receipt", "--seconds",
+                    "1800", "--forward-prefix", "HS_", "--", "python3", "tools/run-native-suite.py", "--stable-worker", *opt])
 
     def test_checksum_mismatch_still_detaches(self):
         calls, report = self.exercise(bad="checksum")

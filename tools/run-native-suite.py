@@ -55,8 +55,11 @@ if o.boot_stage and (o.image_kind!='stock' or o.midread or not o.boot_overlay):p
 if not o.boot_stage and any((o.boot_overlay,o.boot_pin,o.dev_app,o.dev_manifest)):p.error('boot-only options require boot stage')
 if o.boot_stage=='verify' and not all((o.boot_pin,o.dev_app,o.dev_manifest,o.conformance)):p.error('verify requires boot pin, built client and conformance')
 if o.offline_original and (o.boot_stage!='verify' or o.stock_pin):p.error('offline-original requires verify without stock-pin')
-if o.split_r1 or o.stable_worker:os.umask(0o077)
 stock_expected=load_stock_pin(o.stock_pin) if o.stock_pin else HISTORICAL_STOCK
+os.umask(0o077)
+cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))
+if not re.fullmatch(r'qnx-run-[0-9a-f]{32}\.service',cg.name):
+ p.error('runner requires the bounded detached user service; use tools/run-native-suite.sh')
 root=Path(__file__).resolve().parents[1]
 base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolve()
 assert base==root or root in base.parents,'receipts must remain workspace-local'
@@ -107,7 +110,6 @@ if o.boot_stage=='verify':
  if o.offline_original:offline_boot.validate_overlay(o.boot_overlay,o.boot_pin,o.offline_original,disk,image,elf,o.tag,o.mountpoint)
  else:boot_handoff.validate_pin(o.boot_overlay,o.boot_pin,disk,elf,o.tag,o.mountpoint)
  dev_build=dev_loop.validate(o.dev_app,o.dev_manifest,root)
-cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))
 caps={k:(cg/k).read_text().strip() for k in ['cpu.max','memory.max','memory.swap.max']}
 assert caps=={'cpu.max':'100000 100000','memory.max':'2147483648','memory.swap.max':'0'} and os.getpriority(os.PRIO_PROCESS,0)>=15
 corpus=root/'.local'/('corpus-'+o.run_id);corpus.mkdir(parents=True,exist_ok=False)
@@ -133,7 +135,7 @@ if o.boot_stage:
 # Explicit documented device topology, not a mid-run rerouting/fallback.
 args+=['-nic','none','-device','virtio-rng-pci'] if o.image_kind=='stock' else ['-nic','user,model=virtio-net-pci']
 args+=['-fsdev','local,id=f0,path='+str(corpus)+',security_model=none,readonly=on','-device','virtio-9p-pci,fsdev=f0,mount_tag='+o.tag+',disable-legacy=on']
-report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v1','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':60,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
+report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v2','transfer_budget_seconds':900,'startup_budget_seconds':180,'readback_budget_seconds':120,'conformance_budget_seconds':240,'status':'FAIL','source_sha':subprocess.check_output(['git','rev-parse','HEAD'],cwd=root,text=True).strip(),'clean_checkout':True,'caps':caps,'nice':os.getpriority(os.PRIO_PROCESS,0),'command':args,'image_kind':o.image_kind,'image_sha256':h(image),'disk_sha256':h(disk),'elf_sha256':h(elf),'source_files':build['files'],'qtest':False,'irq_routing_mutated':False,'commands':[],'boot_stage':o.boot_stage,'boot_overlay_sha256_before':boot_handoff.digest(o.boot_overlay) if o.boot_stage else None,'handoff':{'tag':o.tag,'mountpoint':o.mountpoint,'conformance_requested':o.conformance},'reserve_bytes':67108864}
 if o.split_r1:
  report.update(lane='R1_SPLIT_NORMAL_ONLY',sdk_receipt_sha256=build['sdk_receipt_sha256'],recovery_tested=False)
 if o.stable_worker:
@@ -149,7 +151,7 @@ eventlog=open(out/'serial-events-private.jsonl','a',buffering=1)
 def event(value):
  eventlog.write(json.dumps(value)+'\n');eventlog.flush();os.fsync(eventlog.fileno())
 
-r=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT);sel=selectors.DefaultSelector();sel.register(r.stdout,selectors.EVENT_READ);serial=bytearray();samples=[];binary_window=None
+r=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT);sel=selectors.DefaultSelector();sel.register(r.stdout,selectors.EVENT_READ);serial=bytearray();samples=[];binary_window=None;staging=False
 def drain(timeout=.05):
  mem=int((cg/'memory.current').read_text());events=(cg/'memory.events').read_text()
  samples.append({'time':time.time(),'current':mem,'peak':int((cg/'memory.peak').read_text()),'events':events})
@@ -157,7 +159,8 @@ def drain(timeout=.05):
  if sel.select(timeout):
   b=os.read(r.stdout.fileno(),65536)
   if not b:raise RuntimeError('QEMU exited '+str(r.poll()))
-  event({'event':'rx','mono':time.monotonic(),'raw_b64':base64.b64encode(b).decode()})
+  if not staging and binary_window is None:
+   event({'event':'rx','mono':time.monotonic(),'raw_b64':base64.b64encode(b).decode()})
   serial.extend(b)
 def until(marker,timeout=60,start=0):
  end=time.monotonic()+timeout
@@ -170,7 +173,9 @@ def command(cmd,marker,timeout=60,record=True):
  start=len(serial)
  if record:report['commands'].append(cmd)
  payload=(cmd+'\n').encode()
- for at in range(0,len(payload),96):r.stdin.write(payload[at:at+96]);r.stdin.flush();event({'event':'tx','mono':time.monotonic(),'raw_b64':base64.b64encode(payload[at:at+96]).decode()});time.sleep(.01)
+ for at in range(0,len(payload),96):
+  r.stdin.write(payload[at:at+96]);r.stdin.flush();time.sleep(.01)
+  if record:event({'event':'tx','mono':time.monotonic(),'wire_bytes':len(payload[at:at+96])})
  return until(marker.encode(),timeout,start)
 def save(name,text):
  (out/(name+'.txt')).write_text(text)
@@ -193,7 +198,7 @@ try:
    r.stdin.write(b'echo HS_SUITE_BOOT_READY\n');r.stdin.flush();event({'event':'tx','mono':time.monotonic(),'raw_b64':base64.b64encode(b'echo HS_SUITE_BOOT_READY\n').decode()});last=time.monotonic()
   if b'HS_SUITE_BOOT_READY' in bytes(serial).replace(b'\r',b'').split(b'\n'):break
  else:raise TimeoutError('serial shell not ready180s')
- save('boot',command('uname -a; mkdir -p '+guest+'; stty -echo; echo HS_PREPARED','HS_PREPARED'))
+ save('boot',command('uname -a; mkdir -p '+guest+' && stty -echo && echo HS_PREPARED','HS_PREPARED'))
  data=elf.read_bytes()
  def exchange(wire,marker,timeout):
   start=len(serial);deadline=time.monotonic()+timeout;offset=0
@@ -207,13 +212,16 @@ try:
     try:n=os.write(r.stdin.fileno(),wire[offset:offset+96])
     except BlockingIOError:continue
     if n<=0:raise RuntimeError('closed serial write')
-    event({'event':'transfer_tx','mono':time.monotonic(),'raw_b64':base64.b64encode(wire[offset:offset+n]).decode()})
-    offset+=n;drain(min(.01,max(0,deadline-time.monotonic())))
+    offset+=n
+    # Bound burst size and pace even if the output pipe is already readable.
+    time.sleep(min(.01,max(0,deadline-time.monotonic())));drain(0)
    reply=until(marker,max(0,deadline-time.monotonic()),start)
    # One bounded quiet drain catches duplicates already queued after the ack.
    drain(min(.02,max(0,deadline-time.monotonic())))
    return bytes(serial[start:])
-  finally:os.set_blocking(r.stdin.fileno(),True)
+  finally:
+   os.set_blocking(r.stdin.fileno(),True)
+   del serial[start:]
  def readback(destination,timeout):
   global binary_window
   nonce=os.urandom(16).hex();begin=('HB_BEGIN_'+nonce).encode();end=('HB_END_'+nonce).encode();done='HB_DONE_'+nonce;status='HB_RC_'+nonce
@@ -223,19 +231,25 @@ try:
   observed=parse_readback(text.encode(),begin,end)
   del serial[start:];serial.extend(b'[OWN ELF READBACK REDACTED; bytes captured]\n');binary_window=None
   return observed
+ def stage(data,destination,budget):
+  global staging
+  staging=True
+  try:
+   return transfer(data,destination,exchange,event,readback=readback,timeout=20,budget=budget)
+  finally:
+   staging=False
  if o.boot_stage=='prepare':
   text=save('boot-slot',command('[ ! -e /boot/hsd ] && [ ! -L /boot/hsd ] && [ ! -e /boot/onboot ] && [ ! -L /boot/onboot ]; echo SLOT_RC=$?; echo SLOT_DONE','SLOT_DONE'))
   if rc(text,'SLOT_RC')!=0:raise RuntimeError('existing boot payload/hook collision; not replaced')
  if o.boot_stage!='verify':
-  report['transfer']=transfer(data,app,exchange,event,readback=readback,chunk_bytes=64,timeout=20,budget=900)
-  observed=readback(app,60);assert observed==data,'ELF byte mismatch'
+  report['transfer']=stage(data,app,budget=900)
   report['native_copy_byte_exact']=True;report['copy_bytes']=len(data)
-  report['transfer_route']='ack octal64; actual guest od byte comparison; host SHA256 (no guest hash applet)'
+  report['transfer_route']='ack octal192 (896-byte preflight); actual guest od byte comparison; host SHA256 (no guest hash applet)'
   text=save('exec-mode',command('chmod 700 '+app+'; echo EXEC_MODE_RC=$?; echo HS_EXEC_MODE_READY','HS_EXEC_MODE_READY'))
   if (boot_runtime.status(text,'EXEC_MODE_RC') if o.stable_worker else rc(text,'EXEC_MODE_RC'))!=0:raise RuntimeError('verified ELF permissions failed')
  if o.boot_stage=='prepare':
   script=boot_handoff.hook(o.tag,o.mountpoint)
-  report['boot_hook_transfer']=transfer(script,'/boot/onboot',exchange,event,readback=readback,chunk_bytes=64,timeout=20,budget=120)
+  report['boot_hook_transfer']=stage(script,'/boot/onboot',budget=120)
   text=save('boot-seal',command('umount /boot; echo BOOT_SEAL_RC=$?; echo BOOT_SEAL_DONE','BOOT_SEAL_DONE'))
   if rc(text,'BOOT_SEAL_RC')!=0:raise RuntimeError('boot filesystem not sealed')
   report['status']='PASS_BOOT_PREPARED'
@@ -362,8 +376,8 @@ finally:
    report.update(status='FAIL',error='target memory cap event')
  event({'event':'runner_terminal','status':report['status'],'qemu_exit_rc':r.returncode,'stopped_reaped':True,'mono':time.monotonic()})
  eventlog.close()
- rawpath.write_bytes(serial)
  if binary_window is not None:del serial[binary_window:];serial.extend(b'[FAILED ELF READBACK REDACTED]\n')
+ rawpath.write_bytes(serial)
  (out/'serial.txt').write_text(redact_payload_commands(serial.decode(errors='replace')))
  (out/'memory.jsonl').write_text(''.join(json.dumps(v)+'\n' for v in samples))
  if o.stable_worker:

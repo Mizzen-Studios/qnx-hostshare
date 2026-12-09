@@ -10,8 +10,8 @@ class Integration(unittest.TestCase):
   self.assertRegex(pin['canonical_commit'],r'^[a-f0-9]{40}$')
  def test_hash_then_byte_readback_then_execute(self):
   source=(ROOT/'tools/run-native-suite.py').read_text()
-  self.assertLess(source.index("report['transfer']=transfer("),source.index("'chmod 700 '"))
-  self.assertLess(source.index("assert observed==data"),source.index("save('probe'"))
+  self.assertLess(source.index("report['transfer']=stage("),source.index("'chmod 700 '"))
+  self.assertLess(source.index("report['native_copy_byte_exact']=True"),source.index("save('probe'"))
   self.assertIn('budget=900',source);self.assertIn('timeout=20',source)
   self.assertIn('os.set_blocking(r.stdin.fileno(),False)',source)
   self.assertIn('time.monotonic()+timeout',source)
@@ -51,6 +51,6 @@ class Integration(unittest.TestCase):
   try:
    result=module.transfer(bytes(range(256)),str(path),scope['exchange'],events.append,toolbox='HOST_TEST',budget=10)
    self.assertTrue(result['verified_before_execution']);self.assertEqual(path.read_bytes(),bytes(range(256)))
-   self.assertTrue(any(e.get('event')=='transfer_tx' for e in events))
+   self.assertEqual(serial,b'')
   finally:
    child.terminate();child.wait(3);child.stdin.close();child.stdout.close();sel.close();path.unlink(missing_ok=True)

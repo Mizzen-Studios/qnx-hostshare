@@ -54,12 +54,12 @@ class DocumentationContract(unittest.TestCase):
             shutil.copyfile(ROOT / 'tools/run-native-suite.sh', wrapper)
             wrapper.chmod(0o644)
 
-            # Isolated PATH: no actual systemd-run, Python runner, or QEMU can run.
+            # Isolated PATH: no actual Python runner, systemd, or QEMU can run.
             bin_dir = sandbox / 'bin'
             bin_dir.mkdir()
             for name in ('sh', 'dirname'):
                 (bin_dir / name).symlink_to(shutil.which(name))
-            scope = bin_dir / 'systemd-run'
+            scope = bin_dir / 'python3'
             scope.write_text('#!/bin/sh\nprintf "%s\\n" "$HS_LOCK" "$HS_R1_ADMITTED_SHA" "$@"\n')
             scope.chmod(0o700)
 
@@ -67,6 +67,7 @@ class DocumentationContract(unittest.TestCase):
             fixture.touch()
             admitted = 'a' * 40
             env = dict(PATH=str(bin_dir), ADMITTED_SHA=admitted,
+                       HS_SERVICE_RECEIPT=str(sandbox / "receipt"),
                        **dict.fromkeys(('ELF', 'MANIFEST', 'IFS_IMAGE', 'DISK_IMAGE', 'PIN'),
                                        str(fixture)))
             result = subprocess.run(['/bin/sh', '-eu', '-c', blocks[0]], cwd=sandbox,
@@ -74,9 +75,8 @@ class DocumentationContract(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [
                 '/home/ubuntu/qnx-host/native-test.lock', admitted,
-                '--user', '--scope', '--quiet', '-p', 'CPUQuota=100%',
-                '-p', 'MemoryMax=2G', '-p', 'MemorySwapMax=0',
-                'nice', '-n', '15', 'python3', 'tools/run-native-suite.py',
+                'tools/bounded_runner.py', 'launch', str(sandbox / 'receipt'),
+                '--seconds', '1800', '--forward-prefix', 'HS_', '--', 'python3', 'tools/run-native-suite.py',
                 '--split-r1', '--image-kind', 'stock', '--stock-pin', str(fixture),
                 '--run-id', 'hostshare-r1', '--tag', 'f0test', '--mountpoint',
                 '/mnt/host', '--conformance',

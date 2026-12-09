@@ -77,6 +77,7 @@ export HS_ELF=/absolute/path/to/qnx_hostshare
 export HS_BUILD_MANIFEST=/absolute/path/to/fresh-build-source-hashes.json
 export HS_IFS=/absolute/path/to/stock-output/ifs.bin
 export HS_DISK=/absolute/path/to/stock-output/disk-qemu
+export HS_SERVICE_RECEIPT=/absolute/private/path/to/a/fresh-receipt
 sh tools/run-native-suite.sh --image-kind stock --run-id cold-stock --stock-pin /absolute/path/to/stock-pin.json
 ~~~
 
@@ -88,6 +89,7 @@ HS_LOCK, HS_ELF and HS_BUILD_MANIFEST as above; stop/reap any prior guest first.
 ~~~sh
 export HS_IFS=/absolute/path/to/optional-historical-custom/incident.ifs
 export HS_DISK=/absolute/path/to/optional-historical-custom/disk-qemu
+export HS_SERVICE_RECEIPT=/absolute/private/path/to/a/fresh-receipt
 sh tools/run-native-suite.sh --image-kind historical --run-id cold-historical
 ~~~
 
@@ -143,3 +145,5 @@ seven mounted-file checksums, host edit observed without rebuild. See
 
 See [operator recipe and current-source conformance status](../docs/DEVELOPER_HANDOFF.md).
 Host checks are not native acceptance; historical pins and receipts stay unchanged.
+
+For detached launch and completion/reap checks, see [Serial staging](SERIAL_STAGING.md).
