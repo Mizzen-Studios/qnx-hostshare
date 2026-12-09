@@ -25,5 +25,22 @@ int main(void) {
     assert(hs_watch_tick(&w, t));
     assert(!hs_watch_sample(&w, 1, sample) && !hs_watch_take(&w));
   }
+  /* A change while disarmed must be found after the next arm; invalid
+   * nanoseconds must not replace the previous good stamp. */
+  ++sample.version;
+  assert(hs_watch_tick(&w, 30600) && hs_watch_sample(&w, 1, sample));
+  assert(hs_watch_take(&w));
+  ++sample.version;
+  assert(!hs_watch_tick(&w, 30800) && !hs_watch_take(&w));
+  hs_watch_arm(&w, 30800);
+  assert(hs_watch_tick(&w, 30800));
+  struct hs_watch_stamp invalid = sample;
+  invalid.mtime_nsec = 1000000000u;
+  assert(!hs_watch_sample(&w, 1, invalid) && !hs_watch_take(&w));
+  assert(!hs_watch_tick(&w, 30899) && hs_watch_tick(&w, 30900));
+  assert(hs_watch_sample(&w, 1, sample) && hs_watch_take(&w));
+  hs_watch_arm(&w, 31000);
+  assert(hs_watch_tick(&w, 31000));
+  assert(!hs_watch_sample(&w, 1, sample) && !hs_watch_take(&w));
   puts("F2 HOST ONLY: five metadata edits, five events, simulated 30s idle without events");
 }
