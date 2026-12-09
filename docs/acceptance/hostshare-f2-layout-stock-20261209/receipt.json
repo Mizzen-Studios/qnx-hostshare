@@ -1,0 +1,118 @@
+{
+  "lane": "F2_CONFIG_NOTIFY",
+  "scope": "between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive",
+  "excludes": [
+    "transport-owner death",
+    "mid-request replay",
+    "IRQ/MSI-X release after owner death"
+  ],
+  "status": "PASS_F2_CONFIG_NOTIFY",
+  "source_sha": "ad06c617ebabd6f423a8f2d7848d7db0c8c64695",
+  "build_source_sha": "71500ff5ea45823c99bb0e663dfb9c70cc422aed",
+  "attempt_id": "hostshare-f2-c20ce55dea84497789571ad2f96fa22e",
+  "phases_seconds": {
+    "preflight": 90,
+    "startup": 180,
+    "staging": 900,
+    "acceptance": 550
+  },
+  "teardown_reserve_seconds": 80,
+  "elf_sha256": "969ade16cf89e632f1da6afc1c0794df2c4bcac241bf4576c65de807ea455a4e",
+  "manifest_sha256": "dd536dd987dc618b307d16fbc15d0ade4ed1762d64bf0362fb21b66c620f6c53",
+  "sdk_receipt_sha256": "b3f15959084bcf590b34dd6d3571b130590fda443e8e2a6a1d0a2b527608db15",
+  "image_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "image_sha256_after": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256_after": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "caps": {
+    "cpu.max": "100000 100000",
+    "memory.max": "2147483648",
+    "memory.swap.max": "0"
+  },
+  "nice": 15,
+  "reserve_bytes": 67108864,
+  "memory_peak": 670851072,
+  "memory_events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0\n",
+  "native_copy_byte_exact": true,
+  "same_fd": {
+    "pid": 8523796,
+    "fd": 3,
+    "boundary": 524293,
+    "bytes": 1048576,
+    "prefix_crc": 3169880193,
+    "crc": 2572415250,
+    "fixture_sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83"
+  },
+  "replacement": {
+    "owner": 8503298,
+    "frontend": 8511509,
+    "factory": 8507408,
+    "old": 8507411,
+    "worker": 8646675,
+    "epoch": 2,
+    "serial": 137,
+    "ring": 137
+  },
+  "checksum_1MiB": {
+    "passed": true,
+    "posix_cksum": 2572415250,
+    "bytes": 1048576,
+    "fixture_sha256": "fbbab289f7f94b25736c58be46a994c441fd02552cc6022352e3d86d2fab7c83"
+  },
+  "f2": {
+    "status": "PASS",
+    "edits": [
+      {
+        "edit": 1,
+        "crc": 4172024877,
+        "bytes": 29,
+        "armed_before": 3024987.462351307,
+        "written": 3024990.165213033,
+        "reload_and_next_arm_seen": 3024992.917126761
+      },
+      {
+        "edit": 2,
+        "crc": 1740012420,
+        "bytes": 30,
+        "armed_before": 3024992.917126761,
+        "written": 3024992.919820306,
+        "reload_and_next_arm_seen": 3024995.465339674
+      },
+      {
+        "edit": 3,
+        "crc": 2632020538,
+        "bytes": 31,
+        "armed_before": 3024995.465339674,
+        "written": 3024995.468478022,
+        "reload_and_next_arm_seen": 3024997.963822731
+      },
+      {
+        "edit": 4,
+        "crc": 3680459573,
+        "bytes": 32,
+        "armed_before": 3024997.963822731,
+        "written": 3024997.966868719,
+        "reload_and_next_arm_seen": 3025000.649716367
+      },
+      {
+        "edit": 5,
+        "crc": 2433889750,
+        "bytes": 33,
+        "armed_before": 3025000.649716367,
+        "written": 3025000.652464471,
+        "reload_and_next_arm_seen": 3025003.141856599
+      }
+    ],
+    "second_watcher_refused": true,
+    "client_closed": true,
+    "seconds_since_final_arm": 31.575,
+    "arms": 8,
+    "reuse_after_close": true,
+    "reuse_after_disconnect": true
+  },
+  "host_ci_run": "48416940038",
+  "qemu_exit_rc": 0,
+  "stopped_reaped": true,
+  "conformance": true,
+  "normal_stop": true
+}
