@@ -183,8 +183,8 @@ def run(command, save, app, guest, mountpoint, tag, corpus, report, *, f2=False,
     if not report["normal_stop"]["passed"]:
         raise ValueError("stable-worker normal TERM cleanup was not proved")
     if f2:
-        if text.splitlines().count("HOSTSHARE F2 CONFIG_ARMED") != 6:
-            raise ValueError("final owner log does not confirm exactly six arms")
+        if text.splitlines().count("HOSTSHARE F2 CONFIG_ARMED") != 8:
+            raise ValueError("final owner log does not confirm exactly eight arms")
         report["f2"]["status"] = "PASS"
 
 

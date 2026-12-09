@@ -54,7 +54,7 @@ class RunnerRehearsal(unittest.TestCase):
             if bad == "stop":
                 replies["SPLIT_STOP_DONE"] = replies["SPLIT_STOP_DONE"].replace("PATH_ABSENT_RC=0", "PATH_ABSENT_RC=1")
             if combined:
-                replies["SPLIT_STOP_DONE"] += "HOSTSHARE F2 CONFIG_ARMED\n" * 6
+                replies["SPLIT_STOP_DONE"] += "HOSTSHARE F2 CONFIG_ARMED\n" * 8
             calls, report = [], {"f2": {}}
 
             def command(script, marker, timeout):
@@ -160,10 +160,18 @@ class RunnerRehearsal(unittest.TestCase):
                     if name.startswith("f2-observe"):
                         return "\n".join(markers[:i+1] + ["HOSTSHARE F2 CONFIG_ARMED"] *
                                          (i+1+int(bad == "early-arm")))
+                    arm = "HOSTSHARE F2 CONFIG_ARMED"
+                    if name == "f2-contender":
+                        return "\n".join([markers[0], arm, "F2_CONTENDER_RC=1", "F2_PRIMARY_RC=0"])
+                    if name.endswith("-armed"):
+                        n = 7 if name == "f2-reuse_after_close-armed" else 8
+                        return "\n".join([f"HOSTSHARE F2 BASELINE crc={r2.cksum(CONFIGS[-1])} bytes={len(CONFIGS[-1])}"] + [arm]*n)
+                    if name.endswith("-disconnect"):
+                        return "F2_KILL_RC=0\nF2_WAIT_RC=137"
                     if name == "f2-wait":
                         self.assertEqual(i, 5)
                         now += 30 if bad is None else 0
-                        return "\n".join(markers + ["HOSTSHARE F2 QUIET seconds=30", "F2_WAIT_RC=0"])
+                        return "\n".join(markers + ["HOSTSHARE F2 QUIET seconds=30", "F2_WAIT_RC=0"] + [arm]*6)
                     return ""
 
                 args = (call, "/app", "/work", "/mnt/host", "/work/owner", root, report)

@@ -30,7 +30,7 @@ def read_pinned(path, pin):
     return data
 
 
-def validate(root, runner_sha, build_sha, manifest_path, manifest_pin, elf_path, elf_pin):
+def validate(root, runner_sha, build_sha, manifest_path, manifest_pin, elf_path, elf_pin, *, recipe="make qnx QCC=qcc"):
     for sha in (runner_sha, build_sha):
         if not re.fullmatch(r'[0-9a-f]{40}', sha) or git(root, 'rev-parse', sha+'^{commit}').decode().strip() != sha:
             raise ValueError('exact commit SHA required')
@@ -57,7 +57,7 @@ def validate(root, runner_sha, build_sha, manifest_path, manifest_pin, elf_path,
             raise ValueError('manifest build input mismatch: '+name)
     provenance = read_pinned(manifest_path.with_name('sdk-provenance.txt'), build['sdk_receipt_sha256'])
     lines = provenance.decode().splitlines()
-    if (len(lines) != 5 or lines[0] != 'source_sha='+build_sha or lines[4] != 'build=make qnx QCC=qcc'
+    if (len(lines) != 5 or lines[0] != 'source_sha='+build_sha or lines[4] != 'build='+recipe
             or any(not re.fullmatch(r'[0-9a-f]{64}  .+', line) for line in lines[1:4])
             or lines[3][:64] != digest((root/'Makefile').read_bytes())
             or Path(lines[3][66:]).name != 'Makefile'):
@@ -65,12 +65,12 @@ def validate(root, runner_sha, build_sha, manifest_path, manifest_pin, elf_path,
     return build, payload
 
 
-def new_attempt(base, unit):
+def new_attempt(base, unit, *, f2=False):
     match = re.fullmatch(r'qnx-run-([0-9a-f]{32})\.service', unit)
     if not match:
         raise ValueError('invalid detached unit')
     token = match[1]
-    out = base / ('hostshare-r2-'+token)
+    out = base / (('hostshare-f2-' if f2 else 'hostshare-r2-')+token)
     out.mkdir(parents=True, exist_ok=False)
     return out, '/data/hs-'+token
 

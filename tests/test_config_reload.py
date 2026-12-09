@@ -74,9 +74,23 @@ class ConfigReloadTests(unittest.TestCase):
                         marks.append(f"HOSTSHARE F2 {prefix} crc={cksum(data)} bytes={len(data)}")
                     arms = i + (attempt != "1" and fault != "missing-arm")
                     return "\n".join(marks + ["HOSTSHARE F2 CONFIG_ARMED"] * arms)
+                arm = "HOSTSHARE F2 CONFIG_ARMED"
+                if label == "f2-contender":
+                    self.assertEqual(config.read_bytes(), CONFIGS[0])
+                    return "\n".join([marks[0], arm, "F2_PRIMARY_RC=0",
+                                      f"F2_CONTENDER_RC={0 if fault == 'contender-admitted' else 1}"])
                 if label == "f2-wait":
-                    now += 10 if fault == "short-quiet" else 30
-                    return "\n".join(marks + ["HOSTSHARE F2 QUIET seconds=30", "F2_WAIT_RC=0"])
+                    now += 28 if fault == "short-quiet" else 30
+                    return "\n".join(marks + ["HOSTSHARE F2 QUIET seconds=30", "F2_WAIT_RC=0"] + [arm]*6)
+                if label.endswith("-launch"):
+                    return ""
+                if label.endswith("-armed"):
+                    n = 7 if label == "f2-reuse_after_close-armed" or fault == "no-disconnect-reuse" else 8
+                    data = CONFIGS[-1]
+                    return "\n".join([f"HOSTSHARE F2 BASELINE crc={cksum(data)} bytes={len(data)}"] + [arm]*n)
+                if label.endswith("-disconnect"):
+                    self.assertIn('kill -KILL "$F2_PID"', _cmd)
+                    return "F2_KILL_RC=0\nF2_WAIT_RC=137"
                 if label == "f2-abort":
                     return ""
                 self.fail(f"unexpected command: {label}")
@@ -95,18 +109,30 @@ class ConfigReloadTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "quiet evidence too short"):
                     exercise()
                 self.assertNotIn("client_closed", report)
+            elif fault == "contender-admitted":
+                with self.assertRaisesRegex(ValueError, "contender"):
+                    exercise()
+                self.assertEqual(report["edits"], [])
+            elif fault == "no-disconnect-reuse":
+                with self.assertRaisesRegex(ValueError, "arm count"):
+                    exercise()
+                self.assertTrue(report["reuse_after_close"])
+                self.assertNotIn("reuse_after_disconnect", report)
             else:
                 exercise()
-                self.assertEqual(report["arms"], 6)
+                self.assertEqual(report["arms"], 8)
+                self.assertTrue(report["second_watcher_refused"])
+                self.assertTrue(report["reuse_after_close"])
+                self.assertTrue(report["reuse_after_disconnect"])
                 self.assertTrue(report["client_closed"])
-                self.assertGreaterEqual(report["seconds_since_final_write"], 30)
+                self.assertEqual(report["seconds_since_final_arm"], 30)
                 self.assertEqual(len(report["edits"]), 5)
                 for i, edit in enumerate(report["edits"], 1):
                     self.assertEqual((edit["crc"], edit["bytes"]),
                                      (cksum(CONFIGS[i]), len(CONFIGS[i])))
                     self.assertLessEqual(edit["armed_before"], edit["written"])
                     self.assertLess(edit["written"], edit["reload_and_next_arm_seen"])
-                self.assertEqual(calls[-1], "f2-wait")
+                self.assertEqual(calls[-1], "f2-reuse_after_disconnect-disconnect")
 
     def test_paced_edits_wait_for_every_rearm(self):
         self.exercise_paced_edits()
@@ -116,3 +142,9 @@ class ConfigReloadTests(unittest.TestCase):
 
     def test_quiet_marker_without_elapsed_time_is_rejected(self):
         self.exercise_paced_edits(fault="short-quiet")
+
+    def test_contender_must_be_independently_refused(self):
+        self.exercise_paced_edits(fault="contender-admitted")
+
+    def test_slot_must_be_reused_after_disconnect(self):
+        self.exercise_paced_edits(fault="no-disconnect-reuse")

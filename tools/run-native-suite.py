@@ -5,14 +5,15 @@ from handoff_oracle import verify as verify_conformance
 from handoff_preflight import config
 from recording_transport import match_lines,redact_payload_commands
 from serial_readback import transfer,parse_readback
+import f2_guarded_launch
 import boot_handoff,offline_boot,boot_runtime,split_r1,stable_worker_acceptance,config_reload_acceptance
 import importlib.util
 _dev_spec=importlib.util.spec_from_file_location("dev_loop",Path(__file__).with_name("dev-loop.py"));dev_loop=importlib.util.module_from_spec(_dev_spec);_dev_spec.loader.exec_module(dev_loop)
 from bounded_runner import read as read_receipt, put
-from stable_admission import PHASE_SECONDS, GUEST_TEARDOWN, HOST_TEARDOWN, SERVICE_SECONDS, new_attempt, remaining, validate
+from stable_admission import PHASE_SECONDS, GUEST_TEARDOWN, HOST_TEARDOWN, SERVICE_SECONDS, digest, new_attempt, remaining, validate
 from r2_host_guard import GUARD, OUTER_SECONDS, require as require_guard, check_conflicts
 from stock_pin import load_stock_pin,HISTORICAL_STOCK,verify_stock_files
-p=argparse.ArgumentParser(description=__doc__)
+p=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
 p.add_argument('--boot-stage',choices=['prepare','verify'])
 p.add_argument('--boot-overlay',type=Path)
 p.add_argument('--boot-pin',type=Path)
@@ -22,7 +23,7 @@ p.add_argument('--dev-manifest',type=Path)
 p.add_argument('--split-r1',action='store_true',help='Admitted split mount/conformance/TERM only; no crash or recovery')
 p.add_argument('--stable-worker',action='store_true',help=stable_worker_acceptance.SCOPE +
                '; excludes ' + ', '.join(stable_worker_acceptance.EXCLUDES))
-p.add_argument('--with-f2',action='store_true',help='Reserved; not included in this runner')
+p.add_argument('--with-f2',action='store_true',help='Internal flag for the separately guarded F2 stock launcher')
 p.add_argument('--conformance',action='store_true')
 p.add_argument('--tag',default='f0test')
 p.add_argument('--mountpoint',default='/mnt/host')
@@ -40,15 +41,17 @@ if o.split_r1:
  if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK','/home/ubuntu/qnx-host/native-test.lock')!='/home/ubuntu/qnx-host/native-test.lock':
   p.error('split R1 must acquire the canonical shared lock itself')
 if o.with_f2 and not o.stable_worker:p.error('--with-f2 requires --stable-worker')
+if o.with_f2 and o.run_id=='hostshare-r2':p.error('F2 is not included in the stock R2 runner')
 if o.stable_worker:
  if not __debug__:p.error('stable-worker preflight requires assertions enabled')
  if not (o.conformance and o.stock_pin and o.image_kind=='stock' and not o.boot_stage and
-         not o.midread and not o.split_r1 and o.run_id=='hostshare-r2'):
-  p.error('stable-worker requires conformance, explicit stock pin, fixed run ID hostshare-r2, and no other lane')
+         not o.midread and not o.split_r1 and o.run_id==('hostshare-f2' if o.with_f2 else 'hostshare-r2')):
+  p.error('stable-worker requires conformance, explicit stock pin, lane-specific fixed run ID, and no other lane')
  admitted=os.environ.get('HS_STABLE_ADMITTED_SHA','')
  if not re.fullmatch(r'[0-9a-f]{40}',admitted):
   p.error('stable-worker requires the coordinator-admitted source SHA')
- if o.with_f2:p.error('F2 is not included in this stable-worker runner')
+ if o.with_f2 and os.environ.get('HS_F2_TARGET_ADMITTED_SHA')!=admitted:
+  p.error('use the separately admitted F2 stock launcher')
  if os.environ.get('HS_PARENT_LEASE_PID') or os.environ.get('HS_LOCK'):
   p.error('stable-worker rejects raw or borrowed leases')
 if o.conformance and o.midread:p.error('--conformance is independent of the legacy death diagnostic')
@@ -59,7 +62,12 @@ if o.boot_stage=='verify' and not all((o.boot_pin,o.dev_app,o.dev_manifest,o.con
 if o.offline_original and (o.boot_stage!='verify' or o.stock_pin):p.error('offline-original requires verify without stock-pin')
 if not o.stable_worker:p.error('Legacy native lanes are frozen during guard cutover')
 guard_attempt=require_guard()
+if o.with_f2 and (o.stock_pin.is_symlink() or
+                  digest(o.stock_pin.read_bytes())!=os.environ.get('HS_F2_STOCK_PIN_SHA')):
+ p.error('F2 stock pin does not match guarded admission')
 stock_expected=load_stock_pin(o.stock_pin) if o.stock_pin else HISTORICAL_STOCK
+if o.with_f2 and digest(o.stock_pin.read_bytes())!=os.environ['HS_F2_STOCK_PIN_SHA']:
+ p.error('F2 stock pin changed during validation')
 os.umask(0o077)
 cg=Path('/sys/fs/cgroup')/next(x.split(':',2)[2].strip().lstrip('/') for x in Path('/proc/self/cgroup').read_text().splitlines() if x.startswith('0::'))
 if not re.fullmatch(r'qnx-run-[0-9a-f]{32}\.service',cg.name):
@@ -88,7 +96,7 @@ if o.stable_worker:
 base=Path(os.environ.get('HS_RECEIPT_BASE',str(root/'.local/user-runs'))).resolve()
 assert base==root or root in base.parents,'receipts must remain workspace-local'
 if o.stable_worker:
- out, stable_guest=new_attempt(base,cg.name)
+ out, stable_guest=new_attempt(base,cg.name,f2=o.with_f2)
  put(service_receipt/'guard-attempt.json', {'attempt':guard_attempt, 'unit':cg.name, 'native_receipt':str(out)})
 else:
  base.mkdir(parents=True,exist_ok=True);out=base/o.run_id;out.mkdir(exist_ok=False)
@@ -98,7 +106,14 @@ manifest_path=Path(os.environ['HS_BUILD_MANIFEST'])
 if o.stable_worker:
  build_sha=os.environ['HS_STABLE_BUILD_SHA']
  build, retained_payload=validate(root,admitted,build_sha,manifest_path,
-                                  os.environ['HS_STABLE_MANIFEST_SHA256'],elf,os.environ['HS_STABLE_ELF_SHA256'])
+                                  os.environ['HS_STABLE_MANIFEST_SHA256'],elf,os.environ['HS_STABLE_ELF_SHA256'],
+                                  **({'recipe':f2_guarded_launch.RECIPE} if o.with_f2 else {}))
+ if o.with_f2:
+  if (build_sha,build['elf_sha256'])!=(f2_guarded_launch.BUILD_SHA,f2_guarded_launch.ELF_SHA):
+   raise ValueError('F2 requires the genuine retained payload')
+  if __import__('sys').argv[1:]!=f2_guarded_launch.native_args(o.stock_pin):
+   raise ValueError('F2 requires the fixed stock launcher arguments')
+  f2_guarded_launch.verify_ci(admitted,os.environ['HS_F2_CI_RUN'])
  source_sha=admitted
 else:
  build=json.loads(manifest_path.read_text())
@@ -160,7 +175,7 @@ report={'transport_vendor':vendor,'transport_contract':'hs-exact-readback-v2','t
 if o.split_r1:
  report.update(lane='R1_SPLIT_NORMAL_ONLY',sdk_receipt_sha256=build['sdk_receipt_sha256'],recovery_tested=False)
 if o.stable_worker:
- report.update(lane='STABLE_WORKER',scope=stable_worker_acceptance.SCOPE,
+ report.update(lane='F2_CONFIG_NOTIFY' if o.with_f2 else 'STABLE_WORKER',scope=stable_worker_acceptance.SCOPE,
                excludes=list(stable_worker_acceptance.EXCLUDES),
                sdk_receipt_sha256=build['sdk_receipt_sha256'],
                build_source_sha=build_sha, attempt_id=out.name,
@@ -168,6 +183,8 @@ if o.stable_worker:
                elf_sha256=os.environ['HS_STABLE_ELF_SHA256'],
                phases_seconds=PHASE_SECONDS, teardown_reserve_seconds=GUEST_TEARDOWN+HOST_TEARDOWN,
                f2={'status':'NOT_RUN' if o.with_f2 else 'NOT_REQUESTED'})
+if o.with_f2:
+ report['host_ci_run']=os.environ['HS_F2_CI_RUN']
 (out/'started.json').write_text(json.dumps(report,indent=2)+'\n')
 rawpath=out/'serial-private.bin' if o.stable_worker else root/'.local'/('suite-'+o.run_id+'-raw.bin')
 # Private append-only RX/TX events may contain OWN ELF bytes. Never publish these.
@@ -300,8 +317,8 @@ try:
    global phase_end
    phase_end=min(hard_end-HOST_TEARDOWN,time.monotonic()+GUEST_TEARDOWN)
   stable_worker_acceptance.run(command,save,app,guest+'/stable-worker',o.mountpoint,o.tag,corpus,report,
-                               begin_cleanup=begin_cleanup)
-  report['status']='PASS_STABLE_WORKER'
+                               f2=o.with_f2,begin_cleanup=begin_cleanup)
+  report['status']='PASS_F2_CONFIG_NOTIFY' if o.with_f2 else 'PASS_STABLE_WORKER'
  elif o.split_r1:
   log=guest+'/split.log'
   text=save('split-start',command(app+' --tag '+o.tag+' --mountpoint '+o.mountpoint+' --pci-line --mount-split > '+log+' 2>&1 & HS_PID=$!; echo BACKEND_PID=$HS_PID; sleep 3; cat '+log+'; echo SPLIT_START_DONE','SPLIT_START_DONE'))
@@ -435,7 +452,7 @@ finally:
       'teardown_reserve_seconds','elf_sha256','manifest_sha256','sdk_receipt_sha256',
       'image_sha256','disk_sha256','image_sha256_after','disk_sha256_after','caps','nice','reserve_bytes',
       'memory_peak','memory_events','native_copy_byte_exact','same_fd','replacement','checksum_1MiB',
-      'f2','qemu_exit_rc','stopped_reaped','error_type') if key in report}
+      'f2','host_ci_run','qemu_exit_rc','stopped_reaped','error_type') if key in report}
   for gate in ('conformance','normal_stop'):
    public[gate]=report.get(gate,{}).get('passed',False)
   (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
@@ -449,4 +466,4 @@ finally:
   (out/'receipt-sanitized.json').write_text(json.dumps(public,indent=2)+'\n')
  (out/'receipt.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report),flush=True)
-raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1','PASS_STABLE_WORKER') else 1)
+raise SystemExit(0 if report['status'] in ('PASS_READONLY_SUITE','PASS_BOOT_PREPARED','PASS_SPLIT_R1','PASS_STABLE_WORKER','PASS_F2_CONFIG_NOTIFY') else 1)
