@@ -3,10 +3,9 @@
 | Scope | State |
 |---|---|
 | 26 Nov source `ca97f605` | [Scoped native PASS](docs/acceptance/boot-loop-20261126/final3/RESULT.md): boot mount, default conformance, developer loop, TERM detach. |
-| December source | Host-checked only. QNX build and runtime not rerun. |
-| F1 backend recovery | [Host IPC, replay tests and native gates](docs/RECOVERY_DESIGN.md); opt-in native split source unbuilt; no native recovery claim. |
-| R2 | between-request RPC worker replacement, with the PCI/IRQ/DMA owner kept alive; host-tested components only. |
-| F2 notifications / F3 throughput | F2 host metadata state machine only; QNX notify adapter and F3 not implemented. |
+| December stock F2 and scoped R2 | [Native PASS](docs/acceptance/hostshare-f2-layout-stock-20261209/RESULT.md), ELF built from `71500ff5` and admitted from `ad06c617`. See the [acceptance index](docs/acceptance/README.md) for limitations. |
+| R2 | Between-request worker replacement only, with the PCI/IRQ/DMA owner kept alive. No transport-owner death, mid-request replay, or IRQ/MSI-X release after owner death. |
+| F2 / F3 | F2 verified five paced changes and watcher-slot reuse on the pinned stock fixture. F3 throughput not established. |
 
 > Latest26Nov final3: **scoped native boot/developer-loop PASS**, raw suite exit0.
 > Passive mount before first TX, PIDguard, default conformance, exact SDK client
