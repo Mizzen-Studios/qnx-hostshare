@@ -1,0 +1,35 @@
+import importlib
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+check = importlib.import_module("check-stock-receipt").check
+RECEIPT = ROOT / "docs/acceptance/hostshare-f2-layout-stock-20261209/receipt.json"
+
+
+class StockReceipt(unittest.TestCase):
+    def test_recorded_fixture(self):
+        check(json.loads(RECEIPT.read_text()))
+
+    def test_refusals(self):
+        for section, field, value in [
+            ("f2", "seconds_since_final_arm", 28),
+            ("f2", "reuse_after_disconnect", False),
+            ("f2", "arms", 7),
+            ("same_fd", "boundary", 0),
+        ]:
+            with self.subTest(field=field):
+                r = json.loads(RECEIPT.read_text())
+                r[section][field] = value
+                with self.assertRaises(ValueError):
+                    check(r)
+
+    def test_bad_crc_and_order(self):
+        for key, value in [("crc", 0), ("armed_before", 0)]:
+            r = json.loads(RECEIPT.read_text())
+            r["f2"]["edits"][1][key] = value
+            with self.assertRaises(ValueError):
+                check(r)
