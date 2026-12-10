@@ -1,5 +1,7 @@
 # Acceptance evidence
 
+**10 Dec recording:** [video](https://youtu.be/MP3KsEEMqiU) · [recording-run receipt](hostshare-video-capture-20261210/RESULT.md).
+
 - [Stock F2 and R2 regression PASS](hostshare-f2-layout-stock-20261209/RESULT.md) ([structured receipt](hostshare-f2-layout-stock-20261209/receipt.json)).
 - [Earlier F2 native failure](hostshare-f2-stock-target-20261209/RESULT.md) and [diagnosis](hostshare-f2-stock-target-20261209/DIAGNOSIS.md).
 - [Earlier guarded R2 pass](hostshare-r2-guarded-20261209/receipt.json).

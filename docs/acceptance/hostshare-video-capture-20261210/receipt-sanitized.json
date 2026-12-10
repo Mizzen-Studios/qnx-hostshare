@@ -1,0 +1,51 @@
+{
+  "date": "2026-12-10",
+  "purpose": "recording run approved on 10 Dec 2026",
+  "video": "https://youtu.be/MP3KsEEMqiU",
+  "target_boots": 1,
+  "result": "PASS_F2_CONFIG_NOTIFY",
+  "ifs_sha256": "68bbe1b49a9b723c09d152773ee323ec6ab576eb29de933bfe3f08fdae21c753",
+  "disk_sha256": "0aee00c281f8eeb5b02c66555ed9517e317bb1503002a19dbf2b0155de336532",
+  "elf_sha256": "969ade16cf89e632f1da6afc1c0794df2c4bcac241bf4576c65de807ea455a4e",
+  "qemu_exit_rc": 0,
+  "stopped_reaped": true,
+  "source_sha": "4a9b00d9bc5ebef554094a8df46b3660fc2b45e7",
+  "build_source_sha": "71500ff5ea45823c99bb0e663dfb9c70cc422aed",
+  "checksum_algorithm": "POSIX cksum",
+  "baseline": {
+    "crc": 2294688021,
+    "bytes": 28
+  },
+  "edits": [
+    {
+      "edit": 1,
+      "crc": 4172024877,
+      "bytes": 29
+    },
+    {
+      "edit": 2,
+      "crc": 1740012420,
+      "bytes": 30
+    },
+    {
+      "edit": 3,
+      "crc": 2632020538,
+      "bytes": 31
+    },
+    {
+      "edit": 4,
+      "crc": 3680459573,
+      "bytes": 32
+    },
+    {
+      "edit": 5,
+      "crc": 2433889750,
+      "bytes": 33
+    }
+  ],
+  "quiet_seconds_after_final_arm": 31.638,
+  "second_watcher_refused": true,
+  "reuse_after_close": true,
+  "reuse_after_disconnect": true,
+  "service_subtree_empty": true
+}

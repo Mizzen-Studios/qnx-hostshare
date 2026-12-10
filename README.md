@@ -1,5 +1,7 @@
 # QNX HostShare — edit on the host, read in QNX
 
+**10 Dec recording:** [video](https://youtu.be/MP3KsEEMqiU) · [recording-run receipt](docs/acceptance/hostshare-video-capture-20261210/RESULT.md).
+
 A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [Watch the demo](https://youtu.be/O0SA7W6gFyE).
 
 Recorded QNX serial output ([original transcript](docs/acceptance/recording-20261115/host-edit.txt)):
