@@ -1,4 +1,4 @@
-> Latest20November: current-source custom tag/path native conformance PASS;
+> 20 November (historical): current-source custom tag/path native conformance PASS;
 > default native compatibility BLOCKED by missing guest sha256sum before verified integrity/ELF execution, not complete current-source native
 > acceptance. [Exact scope/evidence](acceptance/developer-handoff-20261119/coordinated-build4/RESULT.md).
 > [Single default-run failure/cleanup](acceptance/default-final-20261120/RESULT.md).
@@ -12,8 +12,10 @@ export through a read-only mount. QEMU exports the folder; the project provides
 the bounded QNX integration. No writable/general-purpose filesystem claim.
 
 ## Watch, then inspect actual bytes
+- [10 Dec F2 watcher video](https://youtu.be/MP3KsEEMqiU) and [recording receipt](acceptance/hostshare-video-capture-20261210/RESULT.md).
+- [Separate 9 Dec R2 stock acceptance](acceptance/hostshare-f2-layout-stock-20261209/RESULT.md): between-request worker replacement, not owner death or mid-request replay.
 
-- [Public demo](https://youtu.be/O0SA7W6gFyE): externally hosted; playback and
+- [November demo (historical)](https://youtu.be/O0SA7W6gFyE): externally hosted; playback and
   narration were not revalidated in this update.
 - [Host edit/read transcript](acceptance/recording-20261115/host-edit.txt):
   host content changed and guest cat saw it without rebuild. Timing is an
