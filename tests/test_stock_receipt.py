@@ -33,3 +33,16 @@ class StockReceipt(unittest.TestCase):
             r["f2"]["edits"][1][key] = value
             with self.assertRaises(ValueError):
                 check(r)
+
+    def test_recording_projection(self):
+        check_recording = importlib.import_module("check-stock-receipt").check_recording
+        path = ROOT / "docs/acceptance/hostshare-video-capture-20261210/receipt-sanitized.json"
+        stock = json.loads(RECEIPT.read_text())
+        check_recording(json.loads(path.read_text()), stock)
+        for key, bad in [("baseline", {}), ("edits", []), ("ifs_sha256", "bad"),
+                         ("quiet_seconds_after_final_arm", 28), ("stopped_reaped", False)]:
+            with self.subTest(key=key):
+                r = json.loads(path.read_text())
+                r[key] = bad
+                with self.assertRaises(ValueError):
+                    check_recording(r, stock)

@@ -14,6 +14,24 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def check_recording(r, stock):
+    """Check the public recording projection against fixtures and stock pins."""
+    require(r["result"] == "PASS_F2_CONFIG_NOTIFY" and r["target_boots"] == 1
+            and r["checksum_algorithm"] == "POSIX cksum", "wrong recording scope")
+    for key, stock_key in (("ifs_sha256", "image_sha256"), ("disk_sha256", "disk_sha256"),
+                           ("elf_sha256", "elf_sha256")):
+        require(r[key] == stock[stock_key], f"recording pin mismatch: {key}")
+    require(r["baseline"] == {"crc": cksum(CONFIGS[0]), "bytes": len(CONFIGS[0])},
+            "baseline fixture mismatch")
+    require(r["edits"] == [{"edit": i, "crc": cksum(data), "bytes": len(data)}
+                            for i, data in enumerate(CONFIGS[1:], 1)], "edit fixture/order mismatch")
+    quiet = r["quiet_seconds_after_final_arm"]
+    require(math.isfinite(quiet) and quiet >= 30, "quiet window too short")
+    require(r["qemu_exit_rc"] == 0 and all(r[key] is True for key in (
+        "second_watcher_refused", "reuse_after_close", "reuse_after_disconnect",
+        "stopped_reaped", "service_subtree_empty")), "missing watcher or teardown evidence")
+
+
 def check(r):
     f = r["f2"]
     require(r["status"] == "PASS_F2_CONFIG_NOTIFY" and f["status"] == "PASS",
@@ -45,7 +63,13 @@ def check(r):
 
 if __name__ == "__main__":
     try:
-        check(json.loads(Path(sys.argv[1]).read_text()))
+        receipt = json.loads(Path(sys.argv[1]).read_text())
+        if len(sys.argv) == 3:
+            check_recording(receipt, json.loads(Path(sys.argv[2]).read_text()))
+        elif len(sys.argv) == 2:
+            check(receipt)
+        else:
+            raise ValueError("usage: check-stock-receipt.py RECEIPT [STOCK_REFERENCE]")
     except (IndexError, OSError, ValueError, KeyError, TypeError) as exc:
         sys.exit(f"Receipt consistency FAIL: {exc}")
     print("Receipt consistency PASS — not authentication or a native rerun")
