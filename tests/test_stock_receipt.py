@@ -46,3 +46,18 @@ class StockReceipt(unittest.TestCase):
                 r[key] = bad
                 with self.assertRaises(ValueError):
                     check_recording(r, stock)
+
+    def test_recording_rejects_numeric_lookalikes(self):
+        checker = importlib.import_module("check-stock-receipt")
+        path = ROOT / "docs/acceptance/hostshare-video-capture-20261210/receipt-sanitized.json"
+        stock = json.loads(RECEIPT.read_text())
+        for field, value in (("target_boots", True), ("qemu_exit_rc", False),
+                             ("baseline", {"bytes": 28.0, "crc": 2294688021})):
+            r = json.loads(path.read_text())
+            r[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                checker.check_recording(r, stock)
+        r = json.loads(path.read_text())
+        r["edits"][0]["edit"] = True
+        with self.assertRaises(ValueError):
+            checker.check_recording(r, stock)
