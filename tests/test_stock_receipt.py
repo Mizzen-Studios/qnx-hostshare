@@ -66,7 +66,8 @@ class StockReceipt(unittest.TestCase):
         checker = importlib.import_module("check-stock-receipt")
         path = ROOT / "docs/acceptance/hostshare-video-capture-20261210/receipt-sanitized.json"
         stock = json.loads(RECEIPT.read_text())
-        for field, value in (("baseline", None), ("edits", {}), ("edits", [None])):
+        for field, value in (("baseline", None), ("edits", {}), ("edits", [None]),
+                             ("quiet_seconds_after_final_arm", 10**310)):
             r = json.loads(path.read_text())
             r[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):

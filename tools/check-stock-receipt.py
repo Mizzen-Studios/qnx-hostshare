@@ -14,6 +14,13 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def finite_number(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def check_recording(r, stock):
     """Check the public recording projection against fixtures and stock pins."""
     require(r["result"] == "PASS_F2_CONFIG_NOTIFY" and type(r["target_boots"]) is int and r["target_boots"] == 1
@@ -30,7 +37,7 @@ def check_recording(r, stock):
             and r["edits"] == [{"edit": i, "crc": cksum(data), "bytes": len(data)}
                             for i, data in enumerate(CONFIGS[1:], 1)], "edit fixture/order mismatch")
     quiet = r["quiet_seconds_after_final_arm"]
-    require(math.isfinite(quiet) and quiet >= 30, "quiet window too short")
+    require(finite_number(quiet) and quiet >= 30, "quiet window too short")
     require(type(r["qemu_exit_rc"]) is int and r["qemu_exit_rc"] == 0 and all(r[key] is True for key in (
         "second_watcher_refused", "reuse_after_close", "reuse_after_disconnect",
         "stopped_reaped", "service_subtree_empty")), "missing watcher or teardown evidence")
@@ -46,11 +53,11 @@ def check(r):
         require((edit["edit"], edit["bytes"], edit["crc"]) ==
                 (n, len(data), cksum(data)), f"edit {n}: fixture mismatch")
         a, b, c = (edit[k] for k in ("armed_before", "written", "reload_and_next_arm_seen"))
-        require(all(math.isfinite(t) for t in (a,b,c)) and
+        require(all(finite_number(t) for t in (a,b,c)) and
                 (a == end if n > 1 else a >= 0) and a <= b < c, f"edit {n}: order")
         end = c
     quiet = f["seconds_since_final_arm"]
-    require(math.isfinite(quiet) and quiet >= 30, "quiet window too short")
+    require(finite_number(quiet) and quiet >= 30, "quiet window too short")
     require(all(f[k] is True for k in ("second_watcher_refused", "client_closed",
                                       "reuse_after_close", "reuse_after_disconnect")), "missing watcher checks")
     data = bytes(range(256)) * 4096
