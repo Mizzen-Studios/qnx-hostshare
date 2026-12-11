@@ -37,3 +37,13 @@ class RecoveryModel(unittest.TestCase):
         key, read = model.submit("config.bin", 1)
         self.assertEqual(read.offset, 0)
         self.assertEqual(model.complete(key, b"a"), b"a")
+
+    def test_completion_snapshots_mutable_reply(self):
+        model = Recovery()
+        key, _ = model.submit("config.bin", 3)
+        buffer = bytearray(b"abc")
+        result = model.complete(key, buffer)
+        buffer[:] = b"xyz"
+        self.assertEqual(result, b"abc")
+        self.assertIsInstance(result, bytes)
+        self.assertEqual(model.offset, 3)

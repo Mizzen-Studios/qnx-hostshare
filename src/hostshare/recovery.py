@@ -47,6 +47,7 @@ class Recovery:
     def complete(self, key, payload):
         if not self.online or self.pending is None or key != self.active:
             return None
+        payload = bytes(payload)
         if len(payload) > self.pending.count:
             raise ValueError("oversize reply")
         self.offset += len(payload)
