@@ -82,6 +82,8 @@ class OneQueue:
     def complete(self, token: int, response: bytes) -> bytes:
         if self.pending is None or token != self.pending[0]:
             raise ValueError('unexpected used descriptor')
+        if len(response) < 7:
+            raise ValueError('used length shorter than 9P header')
         if len(response) > self.pending[2]:
             raise ValueError('used length exceeds writable descriptor')
         self.pending = None

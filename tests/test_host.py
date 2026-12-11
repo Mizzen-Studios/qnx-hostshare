@@ -36,7 +36,9 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):q.submit(b'other',256)
         with self.assertRaises(ValueError):q.complete(t+1,b'bad')
         with self.assertRaises(ValueError):q.complete(t,b'x'*257)
-        self.assertEqual(q.complete(t,b'reply'),b'reply');self.assertEqual(pulses,[t])
+        with self.assertRaisesRegex(ValueError, 'shorter than 9P header'):q.complete(t,b'reply')
+        self.assertEqual(pulses,[])
+        self.assertEqual(q.complete(t,b'reply!\x00'),b'reply!\x00');self.assertEqual(pulses,[t])
         with self.assertRaises(ValueError):q.complete(t,b'reply')
 
 class ProtocolTests(unittest.TestCase):
