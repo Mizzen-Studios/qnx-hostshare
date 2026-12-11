@@ -2,7 +2,7 @@
 
 **10 Dec recording:** [video](https://youtu.be/MP3KsEEMqiU) · [recording-run receipt](docs/acceptance/hostshare-video-capture-20261210/RESULT.md).
 
-A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [Watch the demo](https://youtu.be/O0SA7W6gFyE).
+A bounded read-only virtio-9p host-folder driver for QNX 8. Edit development inputs without rebuilding the guest image. Apache-2.0; not a production or writable filesystem. [November demo (historical)](https://youtu.be/O0SA7W6gFyE).
 
 Recorded QNX serial output ([original transcript](docs/acceptance/recording-20261115/host-edit.txt)):
 
@@ -15,7 +15,7 @@ HostShare host edit observed without rebuild.
 Host editor → read-only export → QEMU virtio-9p → QNX resource manager → cat / stat / read
 ```
 
-## Requirements
+## Native reproduction requirements (not needed for host checks)
 
 - **QNX SDK:** QNX SDP 8.0 (free non-commercial licence).
 - **Target:** QEMU x86_64 guest; no physical target hardware required.
