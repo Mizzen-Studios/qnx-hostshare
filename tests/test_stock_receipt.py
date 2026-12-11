@@ -72,3 +72,16 @@ class StockReceipt(unittest.TestCase):
             r[field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 checker.check_recording(r, stock)
+
+    def test_full_receipt_rejects_numeric_lookalikes(self):
+        for path, field, value in [(("f2",), "arms", 8.0),
+                                   (("f2", "edits", 0), "edit", True),
+                                   (("same_fd",), "fd", 3.0),
+                                   (("checksum_1MiB",), "bytes", 1048576.0)]:
+            r = json.loads(RECEIPT.read_text())
+            row = r
+            for key in path:
+                row = row[key]
+            row[field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(r)

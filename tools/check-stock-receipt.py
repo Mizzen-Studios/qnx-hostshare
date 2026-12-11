@@ -47,9 +47,12 @@ def check(r):
     f = r["f2"]
     require(r["status"] == "PASS_F2_CONFIG_NOTIFY" and f["status"] == "PASS",
             "missing pass verdict")
+    require(type(f["arms"]) is int, "arm count must be an integer")
     require(len(f["edits"]) == 5 and f["arms"] == 8, "wrong edit or arm count")
     end = -1
     for n, (edit, data) in enumerate(zip(f["edits"], CONFIGS[1:]), 1):
+        require(all(type(edit[k]) is int for k in ("edit", "bytes", "crc")),
+                f"edit {n}: expected integer fields")
         require((edit["edit"], edit["bytes"], edit["crc"]) ==
                 (n, len(data), cksum(data)), f"edit {n}: fixture mismatch")
         a, b, c = (edit[k] for k in ("armed_before", "written", "reload_and_next_arm_seen"))
@@ -62,6 +65,9 @@ def check(r):
                                       "reuse_after_close", "reuse_after_disconnect")), "missing watcher checks")
     data = bytes(range(256)) * 4096
     same, full = r["same_fd"], r["checksum_1MiB"]
+    require(all(type(same[k]) is int for k in ("boundary", "bytes", "prefix_crc", "crc", "pid", "fd"))
+            and all(type(full[k]) is int for k in ("bytes", "posix_cksum")),
+            "R2 count and checksum fields must be integers")
     digest = hashlib.sha256(data).hexdigest()
     crc = cksum(data)
     require((same["boundary"], same["bytes"], same["prefix_crc"], same["crc"],
