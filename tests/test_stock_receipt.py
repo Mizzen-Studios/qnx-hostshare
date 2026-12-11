@@ -2,6 +2,7 @@ import importlib
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -85,3 +86,11 @@ class StockReceipt(unittest.TestCase):
             row[field] = value
             with self.subTest(field=field), self.assertRaises(ValueError):
                 check(r)
+
+    def test_loader_rejects_duplicate_nested_fields(self):
+        load = importlib.import_module("check-stock-receipt").load_receipt
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "receipt.json"
+            path.write_text('{"f2":{"arms":7,"arms":8}}')
+            with self.assertRaisesRegex(ValueError, "duplicate receipt field: arms"):
+                load(path)

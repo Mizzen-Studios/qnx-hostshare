@@ -21,6 +21,17 @@ def finite_number(value):
         return False
 
 
+def load_receipt(path):
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            require(key not in result, f"duplicate receipt field: {key}")
+            result[key] = value
+        return result
+
+    return json.loads(Path(path).read_text(), object_pairs_hook=unique_fields)
+
+
 def check_recording(r, stock):
     """Check the public recording projection against fixtures and stock pins."""
     require(r["result"] == "PASS_F2_CONFIG_NOTIFY" and type(r["target_boots"]) is int and r["target_boots"] == 1
@@ -80,9 +91,9 @@ def check(r):
 
 if __name__ == "__main__":
     try:
-        receipt = json.loads(Path(sys.argv[1]).read_text())
+        receipt = load_receipt(sys.argv[1])
         if len(sys.argv) == 3:
-            check_recording(receipt, json.loads(Path(sys.argv[2]).read_text()))
+            check_recording(receipt, load_receipt(sys.argv[2]))
         elif len(sys.argv) == 2:
             check(receipt)
         else:
