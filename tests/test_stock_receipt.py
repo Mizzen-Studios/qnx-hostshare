@@ -61,3 +61,13 @@ class StockReceipt(unittest.TestCase):
         r["edits"][0]["edit"] = True
         with self.assertRaises(ValueError):
             checker.check_recording(r, stock)
+
+    def test_recording_malformed_containers(self):
+        checker = importlib.import_module("check-stock-receipt")
+        path = ROOT / "docs/acceptance/hostshare-video-capture-20261210/receipt-sanitized.json"
+        stock = json.loads(RECEIPT.read_text())
+        for field, value in (("baseline", None), ("edits", {}), ("edits", [None])):
+            r = json.loads(path.read_text())
+            r[field] = value
+            with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                checker.check_recording(r, stock)

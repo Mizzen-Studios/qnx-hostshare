@@ -21,6 +21,9 @@ def check_recording(r, stock):
     for key, stock_key in (("ifs_sha256", "image_sha256"), ("disk_sha256", "disk_sha256"),
                            ("elf_sha256", "elf_sha256")):
         require(r[key] == stock[stock_key], f"recording pin mismatch: {key}")
+    require(isinstance(r.get("baseline"), dict), "baseline must be an object")
+    require(isinstance(r.get("edits"), list) and all(isinstance(row, dict) for row in r["edits"]),
+            "edits must be an array of objects")
     require(all(type(r["baseline"].get(k)) is int for k in ("crc", "bytes")) and r["baseline"] == {"crc": cksum(CONFIGS[0]), "bytes": len(CONFIGS[0])},
             "baseline fixture mismatch")
     require(all(type(row.get(k)) is int for row in r["edits"] for k in ("edit", "crc", "bytes"))
