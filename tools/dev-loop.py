@@ -3,8 +3,10 @@ import argparse,hashlib,json,os,re,shutil,subprocess
 from pathlib import Path
 
 def build(output,sdk_env=None,host_test=False):
-    root=Path(__file__).resolve().parents[1];source=root/'examples/developer-loop.c';output=Path(output).resolve()
-    if root not in output.parents or any(p.is_symlink() for p in [output,*output.parents]):raise ValueError('workspace-local nonsymlink output required')
+    root=Path(__file__).resolve().parents[1];source=root/'examples/developer-loop.c';output=Path(output).absolute()
+    if any(p.is_symlink() for p in [output,*output.parents]):raise ValueError('workspace-local nonsymlink output required')
+    output=output.resolve()
+    if root not in output.parents:raise ValueError('workspace-local nonsymlink output required')
     if host_test and sdk_env:raise ValueError('ambiguous target')
     if not host_test and (not sdk_env or not Path(sdk_env).is_file()):raise ValueError('existing SDK environment required')
     output.mkdir(parents=True,exist_ok=False);elf=output/'loop-app';log=output/'build.txt'
